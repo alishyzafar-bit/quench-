@@ -1,6 +1,6 @@
 import numpy as np
 import plotly.graph_objects as go
-from engine import screening_nose
+from engine import screening_nose, simulate
 
 PHASE_COLORS = {
     "Martensite": "#E85D2A", "Bainite": "#F3A33B", "Pearlite": "#1597A8",
@@ -40,21 +40,13 @@ def make_cooling_comparison(runs):
         fig.add_trace(go.Scatter(x=t,y=temp,mode="lines",name=f"Run {i+1} — {run['medium']}, {run['cooling_rate']:.1f} °C/s"))
     fig.update_xaxes(type="log",title="Time (s)",gridcolor="#E5E8E5"); fig.update_yaxes(title="Temperature (°C)",gridcolor="#E5E8E5"); fig.update_layout(**_base_layout(390)); return fig
 
-def make_jominy_screening(result):
-    dist_mm = np.linspace(1.5, 50.0, 60)
-    c = result["inputs"].carbon
-    comp = result["composition"]
-    alloy_factor = (
-        1.0
-        + 0.45 * comp.get("Mn", 0.0)
-        + 0.55 * comp.get("Cr", 0.0)
-        + 0.85 * comp.get("Mo", 0.0)
-        + 0.25 * comp.get("Ni", 0.0)
-    )
-    max_hrc = min(68.0, 20.0 + 60.0 * np.sqrt(max(c, 0.05)))
-    min_hrc = max(15.0, 14.0 + 18.0 * c)
-    decay = 12.0 * alloy_factor
-    hrc = min_hrc + (max_hrc - min_hrc) * np.exp(-((dist_mm - 1.5) / decay) ** 1.35)
+def make_jominy_screening(carbon, aust_temp, medium, cooling_rate, composition=None):
+    dist_mm = np.linspace(1.5, 50.0, 25)
+    local_rates = np.maximum(0.5, np.minimum(100.0, cooling_rate * np.exp(-0.065 * (dist_mm - 1.5))))
+    hrc = [
+        simulate(carbon, aust_temp, medium, float(r), composition=composition)["hardness"]
+        for r in local_rates
+    ]
 
     fig = go.Figure()
     fig.add_trace(
@@ -62,7 +54,7 @@ def make_jominy_screening(result):
             x=dist_mm,
             y=hrc,
             mode="lines+markers",
-            name="Screening Jominy profile",
+            name=f"Jominy screening ({medium})",
             line=dict(color="#E85D2A", width=3),
             marker=dict(size=5),
             hovertemplate="Distance=%{x:.1f} mm<br>Hardness=%{y:.1f} HRC<extra></extra>",
