@@ -132,12 +132,10 @@ with tab_compare:
         with ca:
             ia = st.selectbox("Run A", range(len(labels)), format_func=lambda i: labels[i], key="cmp_a")
         with cb:
-            ib = st.selectbox("Run B", range(len(labels)), index=1, format_func=lambda i: labels[i], key="cmp_b")
         a, b = st.session_state.runs[ia], st.session_state.runs[ib]
         ra, rb = a["result"], b["result"]
         fig = go.Figure()
         t_amb = 25.0
-
         for i, r in [(ia, a), (ib, b)]:
             eff_rate = max(r["result"]["effective_cooling_rate"], .05)
             k = eff_rate / max(r["aust_temp"] - t_amb, 1.0)
