@@ -34,7 +34,6 @@ def apply_theme():
     html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; color: var(--text); font-size: 15px; }
     h1, h2, h3, h4 { font-family: 'Space Grotesk', sans-serif; color: var(--text); letter-spacing: -0.025em; }
 
-    /* Compact, crisp hero banner to eliminate excessive vertical scrolling */
     .hero {
       position: relative;
       overflow: hidden;
@@ -65,12 +64,10 @@ def apply_theme():
       font-weight: 700; color: var(--text); letter-spacing: 0.06em;
     }
 
-    /* Higher contrast & legible section headers */
     .section-label { color: var(--text); font-size: 0.78rem; font-weight: 800; letter-spacing: 0.13em; margin: 0.85rem 0 0.55rem; }
     .section-label::before { content: ""; display: inline-block; width: 20px; height: 3px; background: var(--orange); margin: 0 8px 3px 0; border-radius: 3px; }
     [data-testid="stHorizontalBlock"] { gap: 0.75rem; }
 
-    /* Precision metric cards with hover lift and tabular monospace numerals */
     .metric-card {
       border: 1px solid var(--line); border-radius: 16px; padding: 0.9rem 1.05rem;
       background: var(--surface); min-height: 92px; position: relative; overflow: hidden;
@@ -105,7 +102,6 @@ def apply_theme():
     .scope-strip b { color: var(--text); }
     .muted { color: var(--muted); font-weight: 600; }
 
-    /* Navigation tabs */
     .stTabs [data-baseweb="tab-list"] { gap: 0.45rem; background: transparent; margin-bottom: 0.2rem; }
     .stTabs [data-baseweb="tab"] {
       background: rgba(255, 255, 255, 0.78); border: 1px solid var(--line); border-radius: 11px;
@@ -116,7 +112,6 @@ def apply_theme():
       box-shadow: 0 4px 12px rgba(18, 26, 31, 0.07);
     }
 
-    /* Buttons & controls */
     div.stButton > button, div.stDownloadButton > button {
       border-radius: 11px; border: 1px solid var(--line); background: var(--text);
       color: #FFFFFF; font-weight: 700; font-size: 0.92rem; min-height: 42px; transition: 0.18s ease;
