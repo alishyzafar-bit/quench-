@@ -253,7 +253,7 @@ def simulate(
         "Pearlite": "The cooling rate is slow enough for full diffusional decomposition into pearlite.",
     }
 
-    return {
+        return {
         "inputs": inputs,
         "phases": phases,
         "Ms": ms,
@@ -269,4 +269,13 @@ def simulate(
         "critical_temperature": critical,
         "critical_boundary": boundary,
         "aust_target": target,
-        "aust_temp_ok": aust_temp >= target,}
+        "aust_temp_ok": aust_temp >= target,
+        "explanation": explanations[primary],
+        "medium_note": MEDIUM_INFO[medium]["note"],
+        "medium_factor": MEDIUM_INFO[medium]["factor"],
+        "effective_cooling_rate": effective,
+        "km_martensite_room_temp": koistinen_marburger_martensite(ms),
+        "composition": comp,
+        "grade": grade,
+        "model_scope": "QuenchIQ 2.5 physics-informed screening: cylindrical lumped-capacitance heat transfer, alloy-shifted CCT nose, Andrews/Barbier Ms, and Maynier phase-hardness models.",
+    }
