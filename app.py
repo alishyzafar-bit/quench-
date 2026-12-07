@@ -9,13 +9,13 @@ from grade_library import GRADES, ELEMENTS, get_grade, chemistry_summary
 from guide import render_guide
 from logbook import render_logbook
 
-st.set_page_config(page_title="QuenchIQ 2.4", page_icon="🔥", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="QuenchIQ 2.5", page_icon="🔥", layout="wide", initial_sidebar_state="collapsed")
 apply_theme()
 
 if "runs" not in st.session_state:
     st.session_state.runs = []
 
-st.markdown("""<div class="hero"><div class="hero-kicker">VIRTUAL HEAT-TREATMENT LABORATORY</div><h1>Quench<span>IQ</span> <small>2.4</small></h1><p>Explore how steel chemistry, austenitizing, section geometry, and cooling influence phase transformation.</p><div class="hero-tagline">HEAT → TRANSFORM → UNDERSTAND</div></div>""", unsafe_allow_html=True)
+st.markdown("""<div class="hero"><div class="hero-kicker">VIRTUAL HEAT-TREATMENT LABORATORY</div><h1>Quench<span>IQ</span> <small>2.5</small></h1><p>Explore how steel chemistry, austenitizing, section geometry, and cooling influence phase transformation &amp; hardness.</p><div class="hero-tagline">HEAT → TRANSFORM → VALIDATE</div></div>""", unsafe_allow_html=True)
 
 tab_sim, tab_compare, tab_log, tab_guide = st.tabs(["🔥 Simulator", "⇄ Compare & Explore", "▣ Logbook", "◈ Learn & Limits"])
 
@@ -77,7 +77,7 @@ with tab_sim:
     left, right = st.columns([1.65, 1])
     with left:
         st.markdown('<div class="panel-title">Cooling path & transformation map</div>', unsafe_allow_html=True)
-        st.caption("SCHEMATIC / EDUCATIONAL — NOT EXPERIMENTAL CCT DATA")
+        st.caption("SCHEMATIC / EDUCATIONAL — ALLOY-SHIFTED SCREENING CURVE")
         st.plotly_chart(make_transformation_chart(result, carbon, aust_temp, cooling_rate), width="stretch", config={"displayModeBar": False, "responsive": True})
     with right:
         st.markdown('<div class="panel-title">Estimated transformation products</div>', unsafe_allow_html=True)
@@ -108,8 +108,8 @@ with tab_sim:
     if temper:
         st.info("Tempering remains a simplified hardness/strength trend. Detailed tempering reactions and carbide precipitation are not modeled.")
 
-    with st.expander("What changed in QuenchIQ 2.4?"):
-        st.markdown("**Physics-Based Cooling:** Cylindrical bar diameter (5–150 mm) and quenchant heat-transfer coefficients now calculate cooling rates automatically.\n\n**Alloy-Shifted Kinetics & Hardness:** Cr, Mo, Ni, and Mn now shift the CCT nose, drive Jominy hardenability profiles, and contribute to solid-solution hardness.\n\n**Model Transparency:** Andrews and Barbier-style Ms estimates are shown side-by-side.\n\n**Still not claimed:** experimental CCT/TTT kinetics, spatial core-vs-surface thermal gradients, or certified mechanical properties.")
+    with st.expander("What changed in QuenchIQ 2.5?"):
+        st.markdown("**Maynier Phase Hardness & ASTM E140:** Composite HRC is now computed from individual phase Vickers hardness equations (Maynier et al., 1978).\n\n**ASM Handbook Benchmark Validation:** Live experimental comparison added in the *Learn & Limits* tab.\n\n**Physics-Based Cooling:** Cylindrical bar diameter (5–150 mm) and quenchant heat-transfer coefficients calculate cooling rates automatically.\n\n**Alloy-Shifted Kinetics:** Cr, Mo, Ni, and Mn shift the CCT nose and drive Jominy hardenability profiles.")
 
     a1, a2 = st.columns(2)
     with a1:
@@ -117,10 +117,10 @@ with tab_sim:
             st.session_state.runs.append({"saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "grade": grade, "carbon": carbon, "aust_temp": aust_temp, "medium": medium, "diameter_mm": diameter_mm, "cooling_rate": cooling_rate, "temper": temper, "temper_temp": temper_temp, "result": result})
             st.success("Run saved.")
     with a2:
-        report = ("QuenchIQ 2.4 Simulation Report\n\n" + f"Grade: {grade}\nChemistry: {chemistry_summary(result['composition'])}\nAustenitizing: {aust_temp} °C\nBar diameter: {diameter_mm} mm\nQuenchant: {medium} ({quenchant_temp} °C)\nCalculated cooling rate: {result['effective_cooling_rate']:.1f} °C/s\n\nMs Andrews: {result['Ms_andrews']:.1f} °C\nMs Barbier-style: {result['Ms_barbier']:.1f} °C\nBlended Ms: {result['Ms']:.1f} °C\nMf† screening marker: {result['Mf']:.1f} °C\nEstimated hardness: {result['hardness']:.1f} HRC\nEstimated tensile: {result['tensile']:.0f} MPa\n\nPhases:\n" + "\n".join(f"- {k}: {v:.1f}%" for k, v in result["phases"].items()) + "\n\nScope:\n" + result["model_scope"])
-        st.download_button("↓ Export report", report, file_name="quenchiq_2_4_report.txt", mime="text/plain", width="stretch")
+        report = ("QuenchIQ 2.5 Simulation Report\n\n" + f"Grade: {grade}\nChemistry: {chemistry_summary(result['composition'])}\nAustenitizing: {aust_temp} °C\nBar diameter: {diameter_mm} mm\nQuenchant: {medium} ({quenchant_temp} °C)\nCalculated cooling rate: {result['effective_cooling_rate']:.1f} °C/s\n\nMs Andrews: {result['Ms_andrews']:.1f} °C\nMs Barbier-style: {result['Ms_barbier']:.1f} °C\nBlended Ms: {result['Ms']:.1f} °C\nMf† screening marker: {result['Mf']:.1f} °C\nEstimated hardness: {result['hardness']:.1f} HRC\nEstimated tensile: {result['tensile']:.0f} MPa\n\nPhases:\n" + "\n".join(f"- {k}: {v:.1f}%" for k, v in result["phases"].items()) + "\n\nScope:\n" + result["model_scope"])
+        st.download_button("↓ Export report", report, file_name="quenchiq_2_5_report.txt", mime="text/plain", width="stretch")
 
-    st.markdown('<div class="method-note"><b>Scientific boundary:</b> QuenchIQ 2.4 combines alloy-sensitive Ms/Ac3 equations, CCT nose shifts, and lumped-capacitance bar cooling. It still does not claim grade-specific experimental TTT/CCT datasets or certified mechanical properties.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="method-note"><b>Scientific boundary:</b> QuenchIQ 2.5 combines alloy-sensitive Ms/Ac3 equations, CCT nose shifts, cylindrical lumped-capacitance cooling, and Maynier phase-hardness models. See <i>Learn &amp; Limits</i> for ASM Vol. 4 validation benchmarks.</div>', unsafe_allow_html=True)
 
 with tab_compare:
     st.markdown('<div class="section-label">COMPARE & EXPLORE</div>', unsafe_allow_html=True)
@@ -131,3 +131,4 @@ with tab_compare:
         ca, cb = st.columns(2)
         with ca:
             ia = st.selectbox("Run A", range(len(labels)), format_func=lambda i: labels[i], key="cmp_a")
+        with cb:
