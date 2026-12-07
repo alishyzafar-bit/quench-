@@ -269,4 +269,4 @@ def simulate(
         "critical_temperature": critical,
         "critical_boundary": boundary,
         "aust_target": target,
-        "aust_temp_ok": aust_temp >= target,
+        "aust_temp_ok": aust_temp >= target,}
