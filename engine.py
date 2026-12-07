@@ -1,4 +1,53 @@
 # steel_library.py (or top of engine.py)
+# engine.py mein in functions ko update karein:
+
+def estimate_ac3(c, comp=None):
+    comp = comp or {}
+    ni = comp.get("Ni", 0.0)
+    si = comp.get("Si", 0.0)
+    mo = comp.get("Mo", 0.0)
+    return 910.0 - 203.0 * sqrt(max(c, 0.0)) - 15.2 * ni + 44.7 * si + 31.5 * mo
+
+def critical_temperature(c, comp=None):
+    cls = eutectoid_class(c)
+    if cls == "Hypoeutectoid":
+        return estimate_ac3(c, comp)
+    elif cls == "Hypereutectoid":
+        return estimate_acm(c)
+    return A1_C
+
+def screening_nose(carbon, aust_temp, medium="Water", comp=None):
+    comp = comp or {}
+    mn = comp.get("Mn", 0.0)
+    cr = comp.get("Cr", 0.0)
+    mo = comp.get("Mo", 0.0)
+    ni = comp.get("Ni", 0.0)
+    
+    # Alloying elements retard pearlite/bainite nucleation (shift CCT nose right)
+    hardenability_factor = 1.0 + (1.8 * mn) + (2.2 * cr) + (3.0 * mo) + (0.8 * ni)
+    
+    nose_temp = 650.0 - 80.0 * carbon - 15.0 * cr
+    nose_time = (8.0 + 6.0 * carbon) * hardenability_factor
+    critical_rate = max(0.05, (aust_temp - nose_temp) / nose_time)
+    return nose_temp, nose_time, critical_rate
+
+def _hardness_estimate(c, phases, temper, temper_temp, comp=None):
+    comp = comp or {}
+    mn = comp.get("Mn", 0.0)
+    si = comp.get("Si", 0.0)
+    cr = comp.get("Cr", 0.0)
+    mo = comp.get("Mo", 0.0)
+    
+    # Solid solution strengthening contribution from alloying elements
+    alloy_boost = (1.2 * mn) + (1.5 * si) + (1.1 * cr) + (1.8 * mo)
+    
+    h = _clamp(18.0 + 23.0 * c + 0.30 * phases["Martensite"] + 0.12 * phases["Bainite"] + alloy_boost, 15.0, 68.0)
+    if temper:
+        # Mo and Cr resist softening during tempering (secondary hardening effect)
+        temper_resistance = max(0.55, 0.80 - 0.12 * mo - 0.04 * cr)
+        h -= temper_resistance * (max(0.0, temper_temp - 150.0) / 500.0) * max(0.0, h - 18.0)
+    return _clamp(h, 15.0, 68.0)
+
 import math
 
 STEEL_GRADES = {
