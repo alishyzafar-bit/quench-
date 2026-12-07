@@ -2,16 +2,13 @@ import numpy as np
 
 def tdma_solver(a, b, c, d):
     """
-    Thomas Algorithm (Tridiagonal Matrix Algorithm)
-    Ax = d ko bohat tezi se solve karne ke liye.
-    a: lower diagonal, b: main diagonal, c: upper diagonal, d: right-hand side
+    Thomas Algorithm (Tridiagonal Matrix Algorithm) for fast 1D implicit solving.
     """
     n = len(d)
     c_prime = np.zeros(n - 1)
     d_prime = np.zeros(n)
     x = np.zeros(n)
 
-    # Forward elimination
     c_prime[0] = c[0] / b[0]
     d_prime[0] = d[0] / b[0]
 
@@ -22,7 +19,6 @@ def tdma_solver(a, b, c, d):
 
     d_prime[n - 1] = (d[n - 1] - a[n - 2] * d_prime[n - 2]) / (b[n - 1] - a[n - 2] * c_prime[n - 2])
 
-    # Back substitution
     x[n - 1] = d_prime[n - 1]
     for i in range(n - 2, -1, -1):
         x[i] = d_prime[i] - c_prime[i] * x[i + 1]
@@ -30,99 +26,145 @@ def tdma_solver(a, b, c, d):
     return x
 
 
-def solve_1d_radial_quench(
-    radius_m=0.025,       # Bar ka radius (meters mein, e.g., 25 mm = 0.025 m)
-    T_initial=850.0,      # Shuruati austenitizing temperature (°C)
-    T_fluid=25.0,         # Quenching fluid ka temperature (°C)
-    h=2500.0,             # Heat transfer coefficient (W/m^2.K)
-    k=35.0,               # Thermal conductivity (W/m.K)
+# =====================================================================
+# MILESTONE 1B: Temperature-Dependent Material & Quenchant Properties
+# =====================================================================
+
+def get_steel_k(T):
+    """
+    Temperature-dependent thermal conductivity k(T) [W/(m.K)] for low-alloy steel (e.g., AISI 4140).
+    """
+    T_arr = np.array([20, 200, 400, 600, 750, 800, 900])
+    k_arr = np.array([42.6, 42.2, 37.7, 33.1, 28.5, 26.0, 27.2])
+    return np.interp(T, T_arr, k_arr)
+
+
+def get_steel_cp(T):
+    """
+    Temperature-dependent specific heat capacity cp(T) [J/(kg.K)] including Curie point peak (~750°C).
+    """
+    T_arr = np.array([20, 200, 400, 600, 700, 750, 800, 900])
+    cp_arr = np.array([473, 519, 586, 712, 850, 1150, 620, 640])
+    return np.interp(T, T_arr, cp_arr)
+
+
+def get_quenchant_h(T_surf, medium="oil", agitation=1.0):
+    """
+    Dynamic heat transfer coefficient h(T) [W/(m^2.K)] modeling:
+    1. Vapor blanket (Film boiling)
+    2. Nucleate boiling peak (Leidenfrost collapse)
+    3. Liquid convection
+    """
+    if medium.lower() == "water":
+        T_points = np.array([20, 100, 250, 450, 650, 850])
+        h_points = np.array([1200, 3500, 9500, 11000, 2500, 600])
+    elif medium.lower() == "polymer":
+        T_points = np.array([20, 100, 250, 400, 580, 850])
+        h_points = np.array([800, 2000, 5500, 6500, 1200, 400])
+    else:  # Standard Quench Oil (default)
+        T_points = np.array([20, 150, 300, 480, 620, 850])
+        h_points = np.array([450, 1100, 3200, 3800, 650, 300])
+
+    # Agitation factor (0.5 = still, 1.0 = moderate, 1.5 = vigorous)
+    h_val = np.interp(T_surf, T_points, h_points) * agitation
+    return float(h_val)
+
+
+# =====================================================================
+# Nonlinear 1D Radial Crank-Nicolson Solver
+# =====================================================================
+
+def solve_1d_nonlinear_quench(
+    radius_m=0.025,       # 25 mm radius (50 mm diameter bar)
+    T_initial=850.0,      # Austenitizing temperature (°C)
+    T_fluid=30.0,         # Bath temperature (°C)
+    medium="oil",         # "water", "oil", or "polymer"
+    agitation=1.0,        # Agitation multiplier
     rho=7850.0,           # Density (kg/m^3)
-    cp=500.0,             # Specific heat capacity (J/kg.K)
-    total_time=30.0,      # Total simulation time (seconds)
-    dt=0.05,              # Time step (seconds)
-    n_nodes=51            # Center se surface tak nodes ki tadad
+    total_time=40.0,      # Total time (s)
+    dt=0.05,              # Time step (s)
+    n_nodes=51            # Radial nodes
 ):
-    """
-    1D Cylindrical Transient Heat Conduction Solver (Crank-Nicolson Method)
-    """
-    # 1. Spatial Grid (Radius ko chotay hisson mein baantna)
     dr = radius_m / (n_nodes - 1)
     r = np.linspace(0, radius_m, n_nodes)
-    
-    # Thermal diffusivity (alpha) aur Fourier number (Fo)
-    alpha = k / (rho * cp)
-    Fo = (alpha * dt) / (dr ** 2)
-    Biot_grid = (h * dr) / k
 
-    # Time steps ki tadad
     n_steps = int(total_time / dt)
     time_array = np.linspace(0, total_time, n_steps + 1)
 
-    # Temperature history store karne ke liye array (Rows = time, Columns = nodes)
     T_history = np.zeros((n_steps + 1, n_nodes))
     T = np.full(n_nodes, T_initial, dtype=float)
     T_history[0, :] = T
 
-    # 2. Crank-Nicolson Matrix Coefficients banana (A * T_new = B * T_old + boundary)
-    a = np.zeros(n_nodes - 1)  # Lower diagonal
-    b = np.zeros(n_nodes)      # Main diagonal
-    c = np.zeros(n_nodes - 1)  # Upper diagonal
-
-    # Node 0: Center (r = 0) -> Symmetry boundary condition (dT/dr = 0)
-    # Cylindrical coordinates mein r -> 0 par limit lagane se factor 2 aata hai
-    b[0] = 1.0 + 2.0 * Fo
-    c[0] = -2.0 * Fo
-
-    # Interior Nodes (i = 1 se n_nodes - 2 tak)
-    for i in range(1, n_nodes - 1):
-        r_i = r[i]
-        a[i - 1] = -0.5 * Fo * (1.0 - dr / (2.0 * r_i))
-        b[i] = 1.0 + Fo
-        c[i] = -0.5 * Fo * (1.0 + dr / (2.0 * r_i))
-
-    # Node N-1: Surface (r = R) -> Convection boundary condition
-    factor_surf = 1.0 + dr / (2.0 * radius_m)
-    a[n_nodes - 2] = -Fo
-    b[n_nodes - 1] = 1.0 + Fo * (1.0 + Biot_grid * factor_surf)
-
-    # 3. Time-Stepping Loop (Har lamhay ka temperature calculate karna)
     for step in range(1, n_steps + 1):
+        # Har node ke current temperature par k(T) aur cp(T) calculate karein
+        k_nodes = get_steel_k(T)
+        cp_nodes = get_steel_cp(T)
+        alpha_nodes = k_nodes / (rho * cp_nodes)
+
+        # Surface temperature par dynamic h(T) calculate karein
+        h_surf = get_quenchant_h(T[-1], medium=medium, agitation=agitation)
+
+        a = np.zeros(n_nodes - 1)
+        b = np.zeros(n_nodes)
+        c = np.zeros(n_nodes - 1)
         d = np.zeros(n_nodes)
 
-        # Right-hand side (d) for Center Node (i = 0)
-        d[0] = (1.0 - 2.0 * Fo) * T[0] + 2.0 * Fo * T[1]
+        # 1. Center Node (i = 0)
+        Fo_0 = (alpha_nodes[0] * dt) / (dr ** 2)
+        b[0] = 1.0 + 2.0 * Fo_0
+        c[0] = -2.0 * Fo_0
+        d[0] = (1.0 - 2.0 * Fo_0) * T[0] + 2.0 * Fo_0 * T[1]
 
-        # Right-hand side (d) for Interior Nodes
+        # 2. Interior Nodes (i = 1 to n_nodes - 2)
         for i in range(1, n_nodes - 1):
             r_i = r[i]
-            coeff_minus = 0.5 * Fo * (1.0 - dr / (2.0 * r_i))
-            coeff_plus = 0.5 * Fo * (1.0 + dr / (2.0 * r_i))
-            d[i] = coeff_minus * T[i - 1] + (1.0 - Fo) * T[i] + coeff_plus * T[i + 1]
+            # Interface conductivities (harmonic/arithmetic mean between adjacent nodes)
+            k_minus = 0.5 * (k_nodes[i - 1] + k_nodes[i])
+            k_plus = 0.5 * (k_nodes[i] + k_nodes[i + 1])
 
-        # Right-hand side (d) for Surface Node (i = n_nodes - 1)
+            cap = rho * cp_nodes[i] * (dr ** 2) / dt
+            coeff_minus = 0.5 * (k_minus / cap) * (1.0 - dr / (2.0 * r_i))
+            coeff_plus = 0.5 * (k_plus / cap) * (1.0 + dr / (2.0 * r_i))
+
+            a[i - 1] = -coeff_minus
+            b[i] = 1.0 + coeff_minus + coeff_plus
+            c[i] = -coeff_plus
+
+            d[i] = (
+                coeff_minus * T[i - 1]
+                + (1.0 - coeff_minus - coeff_plus) * T[i]
+                + coeff_plus * T[i + 1]
+            )
+
+        # 3. Surface Node (i = n_nodes - 1)
+        k_surf = k_nodes[-1]
+        Fo_surf = (alpha_nodes[-1] * dt) / (dr ** 2)
+        Biot_grid = (h_surf * dr) / k_surf
+        factor_surf = 1.0 + dr / (2.0 * radius_m)
+
+        a[n_nodes - 2] = -Fo_surf
+        b[n_nodes - 1] = 1.0 + Fo_surf * (1.0 + Biot_grid * factor_surf)
+
         d[n_nodes - 1] = (
-            Fo * T[n_nodes - 2]
-            + (1.0 - Fo * (1.0 + Biot_grid * factor_surf)) * T[n_nodes - 1]
-            + 2.0 * Fo * Biot_grid * factor_surf * T_fluid
+            Fo_surf * T[n_nodes - 2]
+            + (1.0 - Fo_surf * (1.0 + Biot_grid * factor_surf)) * T[n_nodes - 1]
+            + 2.0 * Fo_surf * Biot_grid * factor_surf * T_fluid
         )
 
-        # Agla time step solve karna
+        # Solve tridiagonal system
         T = tdma_solver(a, b, c, d)
         T_history[step, :] = T
 
     return time_array, r, T_history
 
 
-# --- Testing the Code ---
+# --- Testing Oil vs Water Quenching ---
 if __name__ == "__main__":
-    time_arr, r_arr, T_hist = solve_1d_radial_quench()
-
-    # Kuch mukhtalif waqt par Core (Node 0), Mid-radius (Node 25), aur Surface (Node 50) ka temp check karein
-    print("Time (s) | Core Temp (°C) | Mid-Radius (°C) | Surface Temp (°C)")
-    print("-" * 65)
-    for t_check in [0.0, 1.0, 5.0, 10.0, 20.0, 30.0]:
-        idx = int(t_check / 0.05)
-        core_T = T_hist[idx, 0]
-        mid_T = T_hist[idx, 25]
-        surf_T = T_hist[idx, -1]
-        print(f"{t_check:8.1f} | {core_T:14.2f} | {mid_T:15.2f} | {surf_T:17.2f}")
+    for med in ["oil", "water"]:
+        t_arr, r_arr, T_hist = solve_1d_nonlinear_quench(medium=med, total_time=20.0)
+        print(f"\n=== Quench Medium: {med.upper()} ===")
+        print("Time (s) | Core (°C) | Mid-Radius (°C) | Surface (°C)")
+        print("-" * 55)
+        for t_check in [0.0, 2.0, 5.0, 10.0, 20.0]:
+            idx = int(t_check / 0.05)
+            print(f"{t_check:8.1f} | {T_hist[idx, 0]:9.2f} | {T_hist[idx, 25]:15.2f} | {T_hist[idx, -1]:12.2f}")
