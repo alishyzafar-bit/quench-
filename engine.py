@@ -253,7 +253,7 @@ def simulate(
         "Pearlite": "The cooling rate is slow enough for full diffusional decomposition into pearlite.",
     }
 
-        return {
+           return {
         "inputs": inputs,
         "phases": phases,
         "Ms": ms,
@@ -279,3 +279,34 @@ def simulate(
         "grade": grade,
         "model_scope": "QuenchIQ 2.5 physics-informed screening: cylindrical lumped-capacitance heat transfer, alloy-shifted CCT nose, Andrews/Barbier Ms, and Maynier phase-hardness models.",
     }
+
+
+ASM_BENCHMARKS = [
+    {"grade": "AISI 1045", "C": 0.45, "medium": "Water", "dia_mm": 12.0, "exp_ms": 345.0, "exp_hrc": 58.0, "source": "ASM Vol. 4 (Water quench, Ø 12.5 mm)"},
+    {"grade": "AISI 4140", "C": 0.40, "medium": "Oil", "dia_mm": 25.0, "exp_ms": 340.0, "exp_hrc": 55.0, "source": "ASM Vol. 4 (Oil quench, Ø 25 mm)"},
+    {"grade": "AISI 4340", "C": 0.40, "medium": "Oil", "dia_mm": 50.0, "exp_ms": 310.0, "exp_hrc": 56.0, "source": "ASM Vol. 4 (Oil quench, Ø 50 mm)"},
+    {"grade": "AISI 8620", "C": 0.20, "medium": "Water", "dia_mm": 15.0, "exp_ms": 415.0, "exp_hrc": 44.0, "source": "ASM Vol. 4 (Water quench, Ø 15 mm)"},
+]
+
+
+def run_validation_benchmark():
+    rows = []
+    for b in ASM_BENCHMARKS:
+        grade_key = next((k for k in GRADES if b["grade"] in k), None)
+        comp = get_grade(grade_key) if grade_key else {"C": b["C"]}
+        res = simulate(
+            b["C"], 850, b["medium"], cooling_rate=None,
+            grade=grade_key or b["grade"], composition=comp, diameter_mm=b["dia_mm"]
+        )
+        ms_err = res["Ms"] - b["exp_ms"]
+        hrc_err = res["hardness"] - b["exp_hrc"]
+        rows.append({
+            "Grade & Condition": b["source"],
+            "Exp. Ms (°C)": b["exp_ms"],
+            "Pred. Ms (°C)": round(res["Ms"], 1),
+            "Ms Diff (°C)": f"{ms_err:+.1f}",
+            "Exp. Hardness (HRC)": b["exp_hrc"],
+            "Pred. Hardness (HRC)": round(res["hardness"], 1),
+            "HRC Diff": f"{hrc_err:+.1f}",
+        })
+    return rows
