@@ -1,3 +1,41 @@
+MEDIUM_INFO = {
+    "Brine": {"factor": 1.55, "h_wm2k": 4500.0, "note": "Very severe quench (agitated brine); high distortion/cracking risk on complex shapes."},
+    "Water": {"factor": 1.25, "h_wm2k": 2500.0, "note": "Severe quench; vapor blanket breakdown causes rapid heat extraction."},
+    "Oil": {"factor": 0.75, "h_wm2k": 900.0, "note": "Moderate quench; ideal for alloy steels (4140, 4340) to minimize distortion."},
+    "Air": {"factor": 0.28, "h_wm2k": 80.0, "note": "Gentle cooling (normalizing); only air-hardening grades form martensite."},
+    "Furnace": {"factor": 0.10, "h_wm2k": 15.0, "note": "Very slow cooling (full annealing); produces coarse ferrite/pearlite."},
+}
+
+def physics_cooling_rate(medium: str, aust_temp: float, diameter_mm: float = 25.0, quenchant_temp: float = 25.0) -> float:
+    """
+    Calculates average cooling rate (°C/s) between austenitizing temp and 500°C nose
+    using a cylindrical lumped-capacitance heat transfer approximation.
+    """
+    h = MEDIUM_INFO[medium]["h_wm2k"]
+    rho_cp = 3.8e6  # J/(m^3·K) typical for steel
+    d_m = max(diameter_mm, 2.0) / 1000.0
+    # Characteristic temperature driving force around the pearlite nose (~550°C)
+    delta_t = max(aust_temp - quenchant_temp, 100.0) * 0.65
+    rate = (4.0 * h * delta_t) / (rho_cp * d_m)
+    return round(rate, 2)
+
+def simulate(carbon, aust_temp, medium, cooling_rate=None, temper=False, temper_temp=350, grade="Custom plain-carbon", composition=None, diameter_mm=25.0, quenchant_temp=25.0):
+    comp = (composition or get_grade(grade)).copy()
+    comp["C"] = carbon
+    
+    # If cooling_rate is not manually forced (like in Jominy), compute from geometry & quenchant
+    if cooling_rate is None:
+        effective = physics_cooling_rate(medium, aust_temp, diameter_mm, quenchant_temp)
+        base_rate_for_validation = _clamp(effective, 0.5, 100.0)
+    else:
+        effective = effective_cooling_rate(medium, cooling_rate)
+        base_rate_for_validation = cooling_rate
+
+    inputs = SimulationInputs(carbon, aust_temp, medium, base_rate_for_validation, temper, temper_temp, grade, comp)
+    inputs.validate()
+    
+    # ... baqi saara code same rahega, bas neeche effective_cooling_rate mein `effective` use hoga!
+
 # steel_library.py (or top of engine.py)
 # engine.py mein in functions ko update karein:
 
