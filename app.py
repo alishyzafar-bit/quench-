@@ -1,3 +1,25 @@
+    st.markdown('<div class="section-label">2 · HEAT, GEOMETRY & QUENCH</div>', unsafe_allow_html=True)
+    c1, c2, c3, c4, c5 = st.columns([1.0, 1.1, 1.15, 1.1, 1.0])
+    with c1:
+        carbon = st.number_input("Carbon (wt%)", 0.10, 1.40, float(comp.get("C", 0.45)), 0.01, key="grade_carbon")
+    with c2:
+        aust_temp = st.slider("Austenitizing (°C)", 750, 1100, 850, 5, key="aust_input")
+    with c3:
+        medium = st.selectbox("Quenchant medium", list(MEDIUMS), index=2, help="Sets effective heat-transfer coefficient h (W/m²·K).", key="medium_input")
+    with c4:
+        diameter_mm = st.slider("Bar diameter (mm)", 5, 150, 25, 5, help="Controls cooling rate via surface-to-volume heat extraction.", key="dia_input")
+    with c5:
+        quenchant_temp = st.slider("Bath temp (°C)", 15, 80, 25, 5, key="qtemp_input")
+
+    t1, t2 = st.columns([1.2, 1])
+    with t1:
+        temper = st.checkbox("Apply simplified tempering trend", False)
+    with t2:
+        temper_temp = st.slider("Tempering temperature (°C)", 150, 650, 350, 10, disabled=not temper)
+
+    result = simulate(carbon, aust_temp, medium, cooling_rate=None, temper=temper, temper_temp=temper_temp, grade=grade, composition=comp, diameter_mm=diameter_mm, quenchant_temp=quenchant_temp)
+    cooling_rate = result["effective_cooling_rate"]
+
 from datetime import datetime
 import numpy as np
 import plotly.graph_objects as go
