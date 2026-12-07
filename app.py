@@ -130,7 +130,5 @@ with tab_compare:
         labels = [f"Run {i+1} — {r.get('grade', 'Custom')} (Ø {r.get('diameter_mm', 25)} mm, {r['medium']})" for i, r in enumerate(st.session_state.runs)]
         ca, cb = st.columns(2)
         with ca:
-         ia = st.selectbox("Run A", range(len(labels)), format_func=lambda i: labels[i], key="cmp_a")
+            ia = st.selectbox("Run A", range(len(labels)), format_func=lambda i: labels[i], key="cmp_a")
         with cb:
-         ib = st.selectbox("Run B", range(len(labels)), index=1, format_func=lambda i: labels[i], key="cmp_b")
-
