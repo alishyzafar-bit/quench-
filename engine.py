@@ -1,3 +1,77 @@
+# steel_library.py (or top of engine.py)
+import math
+
+STEEL_GRADES = {
+    "AISI 1045 (Medium-Carbon)": {
+        "family": "Medium-Carbon Steel",
+        "spec": "ASTM A29 / SAE J403",
+        "comp": {"C": 0.45, "Mn": 0.75, "Si": 0.25, "Cr": 0.0, "Ni": 0.0, "Mo": 0.0},
+    },
+    "AISI 4140 (Cr-Mo Alloy)": {
+        "family": "Chromium-Molybdenum Steel",
+        "spec": "ASTM A29 / SAE J404",
+        "comp": {"C": 0.40, "Mn": 0.88, "Si": 0.25, "Cr": 0.95, "Ni": 0.0, "Mo": 0.20},
+    },
+    "AISI 4340 (Ni-Cr-Mo Alloy)": {
+        "family": "Nickel-Chromium-Molybdenum Steel",
+        "spec": "ASTM A29 / AMS 6414",
+        "comp": {"C": 0.40, "Mn": 0.70, "Si": 0.25, "Cr": 0.80, "Ni": 1.83, "Mo": 0.25},
+    },
+    "AISI 8620 (Case Hardening)": {
+        "family": "Nickel-Chromium-Molybdenum Steel",
+        "spec": "ASTM A29 / SAE J404",
+        "comp": {"C": 0.20, "Mn": 0.80, "Si": 0.25, "Cr": 0.50, "Ni": 0.55, "Mo": 0.20},
+    },
+    "AISI 52100 (Bearing Steel)": {
+        "family": "High-Carbon Chromium Steel",
+        "spec": "ASTM A295",
+        "comp": {"C": 1.00, "Mn": 0.35, "Si": 0.25, "Cr": 1.45, "Ni": 0.0, "Mo": 0.0},
+    },
+    "AISI 304 (Austenitic Stainless)": {
+        "family": "Austenitic Stainless Steel",
+        "spec": "ASTM A240",
+        "comp": {"C": 0.04, "Mn": 1.00, "Si": 0.50, "Cr": 18.5, "Ni": 9.25, "Mo": 0.0},
+    },
+}
+
+def calculate_critical_temps(comp: dict) -> dict:
+    """
+    Calculates Ms, Mf, and Ac3 using Andrews' empirical linear equations.
+    Returns temperatures in Celsius along with model validity warnings.
+    """
+    C = comp.get("C", 0.0)
+    Mn = comp.get("Mn", 0.0)
+    Si = comp.get("Si", 0.0)
+    Cr = comp.get("Cr", 0.0)
+    Ni = comp.get("Ni", 0.0)
+    Mo = comp.get("Mo", 0.0)
+
+    warnings = []
+    if Cr > 5.0 or Ni > 5.0:
+        warnings.append(
+            "High alloy content (Cr or Ni > 5 wt%): Austenitic/stainless behavior dominates; "
+            "Andrews' low-alloy Ms formula is outside its valid calibration range."
+        )
+    if C > 0.60:
+        warnings.append(
+            "Carbon > 0.60 wt%: Ms is depressed below linear predictions, and retained austenite "
+            "becomes significant (Mf may fall below room temperature)."
+        )
+
+    # Andrews' Linear Ms Equation (°C)
+    ms = 539.0 - (423.0 * C) - (30.4 * Mn) - (17.7 * Ni) - (12.1 * Cr) - (7.5 * Mo)
+    mf = ms - 215.0
+
+    # Andrews' Ac3 Equation (°C)
+    ac3 = 910.0 - (203.0 * math.sqrt(max(C, 0.0))) - (15.2 * Ni) + (44.7 * Si) + (31.5 * Mo)
+
+    return {
+        "Ms_C": round(ms, 1),
+        "Mf_C": round(mf, 1),
+        "Ac3_C": round(ac3, 1),
+        "model_source": "Andrews (1965) Empirical Linear Model",
+        "warnings": warnings,
+    }
 """Grade-aware educational heat-treatment screening model for QuenchIQ."""
 from dataclasses import dataclass
 from math import exp, sqrt
