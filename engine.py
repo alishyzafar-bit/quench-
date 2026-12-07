@@ -1,8 +1,8 @@
-"""Grade-aware educational heat-treatment screening model for QuenchIQ 2.4."""
+"""Grade-aware educational heat-treatment screening model for QuenchIQ 2.5."""
 from dataclasses import dataclass
-from math import exp, sqrt
+from math import exp, sqrt, log10
 from typing import Dict, Optional
-from grade_library import get_grade, andrews_ms, barbier_ms
+from grade_library import GRADES, get_grade, andrews_ms, barbier_ms
 
 A1_C = 727.0
 EUTECTOID_CARBON = 0.76
@@ -159,19 +159,51 @@ def _screening_phase_fractions(inputs, ms, rate):
     })
 
 
-def _hardness_estimate(c, phases, temper, temper_temp, comp=None):
+def _hv_to_hrc(hv: float) -> float:
+    """Converts Vickers Hardness (HV) to Rockwell C (HRC) via ASTM E140 polynomial fit."""
+    if hv <= 210.0:
+        return 15.0
+    hrc = 115.6 - (19500.0 / hv) - (3.5e5 / (hv ** 2))
+    return _clamp(hrc, 15.0, 68.0)
+
+
+def _hardness_estimate(c, phases, temper, temper_temp, comp=None, cooling_rate_cs=25.0):
+    """
+    Calculates composite Vickers hardness (HV) via Maynier et al. (1978) phase-hardness
+    equations and Rule of Mixtures, then converts to HRC (ASTM E140).
+    """
     comp = comp or {}
-    mn = comp.get("Mn", 0.0)
-    si = comp.get("Si", 0.0)
+    si = comp.get("Si", 0.25)
+    mn = comp.get("Mn", 0.70)
+    ni = comp.get("Ni", 0.0)
     cr = comp.get("Cr", 0.0)
     mo = comp.get("Mo", 0.0)
 
-    alloy_boost = (1.2 * mn) + (1.5 * si) + (1.1 * cr) + (1.8 * mo)
-    h = _clamp(18.0 + 23.0 * c + 0.30 * phases["Martensite"] + 0.12 * phases["Bainite"] + alloy_boost, 15.0, 68.0)
+    vr_hr = max(cooling_rate_cs * 3600.0, 1.0)
+    log_vr = log10(vr_hr)
+
+    hv_m = 127.0 + 949.0 * c + 27.0 * si + 11.0 * mn + 8.0 * ni + 16.0 * cr + 21.0 * log_vr
+    hv_b = (
+        -323.0 + 185.0 * c + 330.0 * si + 153.0 * mn + 65.0 * ni + 144.0 * cr + 191.0 * mo
+        + log_vr * (89.0 + 53.0 * c - 55.0 * si - 22.0 * mn - 10.0 * ni - 20.0 * cr - 33.0 * mo)
+    )
+    hv_fp = (
+        42.0 + 223.0 * c + 53.0 * si + 30.0 * mn + 12.6 * ni + 7.0 * cr + 19.0 * mo
+        + log_vr * (10.0 - 19.0 * si + 4.0 * ni + 8.0 * cr)
+    )
+
+    f_m = phases["Martensite"] / 100.0
+    f_b = phases["Bainite"] / 100.0
+    f_fp = (phases["Ferrite"] + phases["Pearlite"] + phases["Cementite"]) / 100.0
+    f_ra = phases["Retained austenite"] / 100.0
+
+    hv_total = (f_m * max(hv_m, 250.0)) + (f_b * max(hv_b, 180.0)) + (f_fp * max(hv_fp, 120.0)) + (f_ra * 220.0)
+    h = _hv_to_hrc(hv_total)
 
     if temper:
         temper_resistance = max(0.55, 0.80 - 0.12 * mo - 0.04 * cr)
         h -= temper_resistance * (max(0.0, temper_temp - 150.0) / 500.0) * max(0.0, h - 18.0)
+
     return _clamp(h, 15.0, 68.0)
 
 
@@ -204,7 +236,7 @@ def simulate(
     mf = ms - 215.0
 
     phases = _screening_phase_fractions(inputs, ms, effective)
-    hardness = _hardness_estimate(carbon, phases, temper, temper_temp, comp)
+    hardness = _hardness_estimate(carbon, phases, temper, temper_temp, comp, effective)
 
     tensile = max(300.0, 420.0 + 19.0 * hardness + 120.0 * carbon)
     if temper:
@@ -235,21 +267,3 @@ def simulate(
         "Ms_andrews": ms_a,
         "Ms_barbier": ms_b,
         "hardness": hardness,
-        "tensile": tensile,
-        "yield_strength": ys,
-        "primary_phase": display,
-        "phase_primary_key": primary,
-        "classification": classification,
-        "critical_temperature": critical,
-        "critical_boundary": boundary,
-        "aust_target": target,
-        "aust_temp_ok": aust_temp >= target,
-        "explanation": explanations[primary],
-        "medium_note": MEDIUM_INFO[medium]["note"],
-        "medium_factor": MEDIUM_INFO[medium]["factor"],
-        "effective_cooling_rate": effective,
-        "km_martensite_room_temp": koistinen_marbürger_martensite(ms),
-        "composition": comp,
-        "grade": grade,
-        "model_scope": "QuenchIQ 2.4 physics-informed screening: cylindrical lumped-capacitance heat transfer, alloy-shifted CCT nose, and Andrews/Barbier Ms models. Educational screening only.",
-    }
