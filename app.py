@@ -1,164 +1,211 @@
-from datetime import datetime
-import numpy as np
-import plotly.graph_objects as go
 import streamlit as st
-from charts import make_phase_chart, make_transformation_chart, make_jominy_screening
-from theme import apply_theme
-from engine import MEDIUMS, simulate
-from grade_library import GRADES, ELEMENTS, get_grade, chemistry_summary
-from guide import render_guide
-from logbook import render_logbook
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
 
-st.set_page_config(page_title="QuenchIQ 2.5", page_icon="🔥", layout="wide", initial_sidebar_state="collapsed")
-apply_theme()
+from thermal_solver_1d import solve_1d_thermal_engine
+from metallurgy_solver_1d import (
+    calculate_pags,
+    calculate_critical_temps,
+    simulate_phase_transformations,
+    predict_radial_hardness,
+)
+from jominy_calibration import calculate_ideal_diameter_DI, predict_jominy_curve
+from industrial_features import (
+    AISI_TOLERANCE_BANDS,
+    calculate_tempered_hardness,
+    assess_quench_crack_risk,
+    compute_chemistry_hardenability_band,
+    generate_compliance_report,
+)
 
-if "runs" not in st.session_state:
-    st.session_state.runs = []
+st.set_page_config(
+    page_title="QuenchIQ Industrial TMM Simulator",
+    page_icon="🔥",
+    layout="wide"
+)
 
-st.markdown("""<div class="hero"><div class="hero-kicker">VIRTUAL HEAT-TREATMENT LABORATORY</div><h1>Quench<span>IQ</span> <small>2.5</small></h1><p>Explore how steel chemistry, austenitizing, section geometry, and cooling influence phase transformation &amp; hardness.</p><div class="hero-tagline">HEAT → TRANSFORM → VALIDATE</div></div>""", unsafe_allow_html=True)
+st.title("🔥 QuenchIQ — Industrial Thermomechanical-Metallurgical (TMM) Simulator")
+st.markdown("1D Radial Finite-Difference Thermal Solver • JMAK/Scheil & KM Kinetics • ASTM A255 Jominy • CQI-9 Compliance")
 
-tab_sim, tab_compare, tab_log, tab_guide = st.tabs(["🔥 Simulator", "⇄ Compare & Explore", "▣ Logbook", "◈ Learn & Limits"])
+# =====================================================================
+# SIDEBAR INPUTS
+# =====================================================================
+st.sidebar.header("1. Material & Chemistry")
+grade = st.sidebar.selectbox("Select Alloy Grade", list(AISI_TOLERANCE_BANDS.keys()), index=0)
+chem_mode = st.sidebar.radio("Chemistry Specification", ["Nominal", "Custom Composition"])
 
-with tab_sim:
-    st.markdown('<div class="section-label">1 · CHOOSE YOUR STEEL</div>', unsafe_allow_html=True)
-    grade = st.selectbox("Steel grade / chemistry preset", list(GRADES), help="Representative screening chemistry. For engineering use, replace with certified heat-analysis values.")
-    comp = get_grade(grade)
-    st.markdown(f'<div class="scope-strip"><b>{grade}</b> · {comp["family"]}<br>{comp["note"]}<br><span class="muted">Composition:</span> {chemistry_summary(comp)}</div>', unsafe_allow_html=True)
+default_comp = AISI_TOLERANCE_BANDS[grade]["nom"]
+if chem_mode == "Custom Composition":
+    c_val = st.sidebar.slider("Carbon (C %)", 0.15, 0.80, float(default_comp["C"]), 0.01)
+    mn_val = st.sidebar.slider("Manganese (Mn %)", 0.30, 1.80, float(default_comp["Mn"]), 0.05)
+    si_val = st.sidebar.slider("Silicon (Si %)", 0.10, 1.00, float(default_comp["Si"]), 0.05)
+    cr_val = st.sidebar.slider("Chromium (Cr %)", 0.00, 2.50, float(default_comp["Cr"]), 0.05)
+    ni_val = st.sidebar.slider("Nickel (Ni %)", 0.00, 3.50, float(default_comp["Ni"]), 0.05)
+    mo_val = st.sidebar.slider("Molybdenum (Mo %)", 0.00, 1.00, float(default_comp["Mo"]), 0.02)
+    comp = {'C': c_val, 'Mn': mn_val, 'Si': si_val, 'Cr': cr_val, 'Ni': ni_val, 'Mo': mo_val}
+else:
+    comp = default_comp.copy()
 
-    with st.expander("View / edit alloy chemistry"):
-        edited = {}
-        cols = st.columns(5)
-        for i, e in enumerate(ELEMENTS):
-            with cols[i % 5]:
-                edited[e] = st.number_input(e + " (wt%)", 0.0, 5.0, float(comp.get(e, 0)), 0.001, key=f"chem_{e}")
-        comp.update(edited)
-        st.caption("The edited chemistry is used for the screening calculation. Values are representative, not a material certificate.")
+st.sidebar.header("2. Geometry & Austenitizing")
+dia_mm = st.sidebar.slider("Bar Diameter (mm)", 10.0, 150.0, 50.0, 5.0)
+T_aust = st.sidebar.slider("Austenitizing Temp (°C)", 780.0, 950.0, 850.0, 5.0)
+soak_min = st.sidebar.slider("Soak Time (minutes)", 10.0, 120.0, 30.0, 5.0)
 
-    st.markdown('<div class="section-label">2 · HEAT, GEOMETRY & QUENCH</div>', unsafe_allow_html=True)
-    c1, c2, c3, c4, c5 = st.columns([1.0, 1.1, 1.15, 1.1, 1.0])
-    with c1:
-        carbon = st.number_input("Carbon (wt%)", 0.10, 1.40, float(comp.get("C", 0.45)), 0.01, key="grade_carbon")
-    with c2:
-        aust_temp = st.slider("Austenitizing (°C)", 750, 1100, 850, 5, key="aust_input")
-    with c3:
-        medium = st.selectbox("Quenchant medium", list(MEDIUMS), index=2, help="Sets effective heat-transfer coefficient h (W/m²·K).", key="medium_input")
-    with c4:
-        diameter_mm = st.slider("Bar diameter (mm)", 5, 150, 25, 5, help="Controls cooling rate via surface-to-volume heat extraction.", key="dia_input")
-    with c5:
-        quenchant_temp = st.slider("Bath temp (°C)", 15, 80, 25, 5, key="qtemp_input")
+st.sidebar.header("3. Quenching Parameters")
+medium = st.sidebar.selectbox("Quench Medium", ["oil", "polymer", "water"], index=0)
+agitation = st.sidebar.slider("Agitation Intensity", 0.5, 2.0, 1.0, 0.1)
+T_fluid = st.sidebar.slider("Bath Temperature (°C)", 20.0, 80.0, 30.0, 5.0)
 
-    t1, t2 = st.columns([1.2, 1])
-    with t1:
-        temper = st.checkbox("Apply simplified tempering trend", False)
-    with t2:
-        temper_temp = st.slider("Tempering temperature (°C)", 150, 650, 350, 10, disabled=not temper)
+st.sidebar.header("4. Tempering Cycle")
+apply_temper = st.sidebar.checkbox("Enable Post-Quench Tempering", value=True)
+T_temper = st.sidebar.slider("Tempering Temp (°C)", 150.0, 680.0, 520.0, 10.0, disabled=not apply_temper)
+t_temper = st.sidebar.slider("Tempering Time (hours)", 0.5, 8.0, 2.0, 0.5, disabled=not apply_temper)
 
-    result = simulate(carbon, aust_temp, medium, cooling_rate=None, temper=temper, temper_temp=temper_temp, grade=grade, composition=comp, diameter_mm=diameter_mm, quenchant_temp=quenchant_temp)
-    cooling_rate = result["effective_cooling_rate"]
+# =====================================================================
+# RUN 4-PHASE SIMULATION ENGINE
+# =====================================================================
+radius_m = (dia_mm / 2.0) / 1000.0
+sim_time = max(30.0, dia_mm * 1.2)
 
-    if not result["aust_temp_ok"]:
-        st.warning(f"Austenitizing temperature is below the screening target: {result['critical_boundary']} ≈ {result['critical_temperature']:.0f} °C; suggested screening target ≈ {result['aust_target']:.0f} °C.")
+d_gamma, astm_G = calculate_pags(T_aust, soak_min)
+crit = calculate_critical_temps(comp, d_gamma)
+DI_inch, DI_mm = calculate_ideal_diameter_DI(comp, astm_G)
 
-    st.markdown(f'<div class="scope-strip"><b>Grade-aware Ms model:</b> Andrews {result["Ms_andrews"]:.0f} °C · Barbier-style {result["Ms_barbier"]:.0f} °C · blended screening Ms <b>{result["Ms"]:.0f} °C</b>.</div>', unsafe_allow_html=True)
+t_arr, r_arr, T_hist = solve_1d_thermal_engine(
+    radius_m=radius_m,
+    T_initial=T_aust,
+    T_fluid=T_fluid,
+    medium=medium,
+    agitation=agitation,
+    Ms=crit["Ms"],
+    total_time=sim_time,
+    dt=0.05,
+    n_nodes=31
+)
+r_mm = r_arr * 1000.0
 
-    st.markdown('<div class="section-label">3 · TRANSFORMATION READOUT</div>', unsafe_allow_html=True)
-    cards = st.columns(5)
-    metrics = [
-        ("DOMINANT PRODUCT", result["primary_phase"], "phase"),
-        ("EST. HARDNESS", f'~{result["hardness"]:.1f} HRC', "gold"),
-        ("EST. TENSILE", f'~{result["tensile"]:.0f} MPa', "violet"),
-        ("Ms · BLENDED", f'{result["Ms"]:.0f} °C', "green"),
-        ("Mf† SCREENING", f'{result["Mf"]:.0f} °C', "rose"),
-    ]
-    for col, (label, value, kind) in zip(cards, metrics):
-        with col:
-            st.markdown(f'<div class="metric-card {kind}"><div class="metric-label">{label}</div><div class="metric-value">{value}</div></div>', unsafe_allow_html=True)
+phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=T_aust, soak_time_min=soak_min)
+hrc_aq = predict_radial_hardness(t_arr, T_hist, phases, comp)
 
-    left, right = st.columns([1.65, 1])
-    with left:
-        st.markdown('<div class="panel-title">Cooling path & transformation map</div>', unsafe_allow_html=True)
-        st.caption("SCHEMATIC / EDUCATIONAL — ALLOY-SHIFTED SCREENING CURVE")
-        st.plotly_chart(make_transformation_chart(result, carbon, aust_temp, cooling_rate), width="stretch", config={"displayModeBar": False, "responsive": True})
-    with right:
-        st.markdown('<div class="panel-title">Estimated transformation products</div>', unsafe_allow_html=True)
-        st.plotly_chart(make_phase_chart(result), width="stretch", config={"displayModeBar": False, "responsive": True})
-        st.markdown(f'<div class="phase-note"><b>{result["grade"]}</b><br>{result["classification"]} · {result["explanation"]}<br><br><span class="muted">Geometry & bath:</span> Ø {diameter_mm} mm in {medium} ({quenchant_temp} °C)<br><span class="muted">Calculated cooling rate:</span> {result["effective_cooling_rate"]:.1f} °C/s<br><span class="muted">Chemistry:</span> {chemistry_summary(result["composition"])}</div>', unsafe_allow_html=True)
+if apply_temper:
+    hrc_final, hjp = calculate_tempered_hardness(hrc_aq, phases, comp, T_temper_C=T_temper, time_hours=t_temper)
+else:
+    hrc_final, hjp = hrc_aq.copy(), 0.0
 
-    d1, d2, d3 = st.columns(3)
-    with d1:
-        st.markdown("#### Transformation estimate")
-        for name, value in result["phases"].items():
-            if value > .05:
-                st.progress(float(value) / 100, text=f"{name}  {value:.1f}%")
-    with d2:
-        st.markdown("#### Ms model comparison")
-        st.write(f"**Andrews:** {result['Ms_andrews']:.0f} °C")
-        st.write(f"**Barbier-style:** {result['Ms_barbier']:.0f} °C")
-        st.write(f"**Blended screening:** {result['Ms']:.0f} °C")
-        st.caption("Model spread is shown transparently; it is not a validated uncertainty interval.")
-    with d3:
-        st.markdown("#### Process readout")
-        st.write(f"**{result['critical_boundary']} boundary:** {result['critical_temperature']:.0f} °C")
-        st.write(f"**Austenitizing target:** {result['aust_target']:.0f} °C")
-        st.write(f"**Section diameter:** {diameter_mm} mm")
-        st.write(f"**Calculated cooling rate:** {result['effective_cooling_rate']:.1f} °C/s")
+risk_data = assess_quench_crack_risk(t_arr, T_hist, phases, comp, medium=medium, agitation=agitation)
+jominy_data = predict_jominy_curve(comp, T_aust_C=T_aust, soak_time_min=soak_min)
+# =====================================================================
+# TOP KPI METRICS
+# =====================================================================
+col1, col2, col3, col4, col5 = st.columns(5)
+col1.metric("Surface Hardness", f"{hrc_final[-1]:.1f} HRC", f"AQ: {hrc_aq[-1]:.1f} HRC")
+col2.metric("Core Hardness", f"{hrc_final[0]:.1f} HRC", f"AQ: {hrc_aq[0]:.1f} HRC")
+col3.metric("Ideal Diameter (DI)", f"{DI_inch:.2f} in", f"{DI_mm:.1f} mm")
+col4.metric("Ms / PAGS", f"{crit['Ms']:.0f} °C", f"{d_gamma:.1f} µm (G={astm_G:.1f})")
+col5.metric("Crack Risk Index", f"{risk_data['crack_risk_score']:.0f} / 100", f"ΔTmax: {risk_data['max_delta_T_C']:.0f}°C")
 
-    st.markdown(f'<div class="why-card"><b>WHY THIS RESULT?</b><br>{result["explanation"]}<br><br><span class="muted">Grade:</span> {grade} &nbsp; • &nbsp; <span class="muted">C:</span> {carbon:.2f} wt% &nbsp; • &nbsp; <span class="muted">Ø:</span> {diameter_mm} mm &nbsp; • &nbsp; <span class="muted">Ms:</span> {result["Ms"]:.0f} °C</div>', unsafe_allow_html=True)
+if risk_data["crack_risk_score"] >= 65:
+    st.error(f"⚠️ Audit Warning: {risk_data['risk_level']}")
+elif risk_data["crack_risk_score"] >= 35:
+    st.warning(f"⚡ Process Note: {risk_data['risk_level']}")
+else:
+    st.success(f"✅ Process Status: {risk_data['risk_level']}")
 
-    if temper:
-        st.info("Tempering remains a simplified hardness/strength trend. Detailed tempering reactions and carbide precipitation are not modeled.")
+# =====================================================================
+# INTERACTIVE CHARTS (5 TABS)
+# =====================================================================
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    "📉 1D Cooling Curves",
+    "🎯 Radial Hardness (U-Curve)",
+    "🔬 Microstructure Profile",
+    "📏 ASTM A255 Jominy Curve",
+    "📋 CQI-9 Audit Report"
+])
 
-    with st.expander("What changed in QuenchIQ 2.5?"):
-        st.markdown("**Maynier Phase Hardness & ASTM E140:** Composite HRC is now computed from individual phase Vickers hardness equations (Maynier et al., 1978).\n\n**ASM Handbook Benchmark Validation:** Live experimental comparison added in the *Learn & Limits* tab.\n\n**Physics-Based Cooling:** Cylindrical bar diameter (5–150 mm) and quenchant heat-transfer coefficients calculate cooling rates automatically.\n\n**Alloy-Shifted Kinetics:** Cr, Mo, Ni, and Mn shift the CCT nose and drive Jominy hardenability profiles.")
+with tab1:
+    fig_cool = go.Figure()
+    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, -1], mode="lines", name="Surface (r = R)", line=dict(color="#ef4444", width=2.5)))
+    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, len(r_arr)//2], mode="lines", name="Mid-Radius (r = 0.5R)", line=dict(color="#f59e0b", width=2)))
+    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, 0], mode="lines", name="Core (r = 0)", line=dict(color="#3b82f6", width=2.5)))
+    fig_cool.add_hline(y=crit["Ms"], line_dash="dash", line_color="purple", annotation_text=f"Ms ({crit['Ms']:.0f}°C)")
+    fig_cool.update_layout(
+        title="Surface-to-Core Temperature History (1D Radial Crank-Nicolson)",
+        xaxis_title="Time (seconds)",
+        yaxis_title="Temperature (°C)",
+        template="plotly_white",
+        height=450
+    )
+    st.plotly_chart(fig_cool, use_container_width=True)
 
-    a1, a2 = st.columns(2)
-    with a1:
-        if st.button("＋ Save run", width="stretch"):
-            st.session_state.runs.append({"saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "grade": grade, "carbon": carbon, "aust_temp": aust_temp, "medium": medium, "diameter_mm": diameter_mm, "cooling_rate": cooling_rate, "temper": temper, "temper_temp": temper_temp, "result": result})
-            st.success("Run saved.")
-    with a2:
-        report = ("QuenchIQ 2.5 Simulation Report\n\n" + f"Grade: {grade}\nChemistry: {chemistry_summary(result['composition'])}\nAustenitizing: {aust_temp} °C\nBar diameter: {diameter_mm} mm\nQuenchant: {medium} ({quenchant_temp} °C)\nCalculated cooling rate: {result['effective_cooling_rate']:.1f} °C/s\n\nMs Andrews: {result['Ms_andrews']:.1f} °C\nMs Barbier-style: {result['Ms_barbier']:.1f} °C\nBlended Ms: {result['Ms']:.1f} °C\nMf† screening marker: {result['Mf']:.1f} °C\nEstimated hardness: {result['hardness']:.1f} HRC\nEstimated tensile: {result['tensile']:.0f} MPa\n\nPhases:\n" + "\n".join(f"- {k}: {v:.1f}%" for k, v in result["phases"].items()) + "\n\nScope:\n" + result["model_scope"])
-        st.download_button("↓ Export report", report, file_name="quenchiq_2_5_report.txt", mime="text/plain", width="stretch")
+with tab2:
+    fig_hrc = go.Figure()
+    fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_aq, mode="lines+markers", name="As-Quenched HRC", line=dict(color="#dc2626", dash="dot")))
+    if apply_temper:
+        fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_final, mode="lines+markers", name=f"Tempered HRC ({T_temper:.0f}°C)", line=dict(color="#16a34a", width=3)))
 
-    st.markdown('<div class="method-note"><b>Scientific boundary:</b> QuenchIQ 2.5 combines alloy-sensitive Ms/Ac3 equations, CCT nose shifts, cylindrical lumped-capacitance cooling, and Maynier phase-hardness models. See <i>Learn &amp; Limits</i> for ASM Vol. 4 validation benchmarks.</div>', unsafe_allow_html=True)
+    if chem_mode == "Nominal":
+        with st.spinner("Computing AISI Min/Max Chemistry Hardenability Band..."):
+            band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min)
+            fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Chemistry (AQ)", line=dict(color="rgba(100,116,139,0.4)")))
+            fig_hrc.add_trace(go.Scatter(
+                x=band["min"]["r_mm"], y=band["min"]["HRC"], mode="lines", name="AISI Min Chemistry (AQ)",
+                fill="tonexty", fillcolor="rgba(100,116,139,0.15)", line=dict(color="rgba(100,116,139,0.4)")
+            ))
 
-with tab_compare:
-    st.markdown('<div class="section-label">COMPARE & EXPLORE</div>', unsafe_allow_html=True)
-    if len(st.session_state.runs) < 2:
-        st.info("Save at least two simulations in the Simulator to compare them.")
-    else:
-        labels = [f"Run {i+1} — {r.get('grade', 'Custom')} (Ø {r.get('diameter_mm', 25)} mm, {r['medium']})" for i, r in enumerate(st.session_state.runs)]
-        ca, cb = st.columns(2)
-        with ca:
-            ia = st.selectbox("Run A", range(len(labels)), format_func=lambda i: labels[i], key="cmp_a")
-        with cb:
-            a, b = st.session_state.runs[ia], st.session_state.runs[ib]
-            ra, rb = a["result"], b["result"]
-            fig = go.Figure()
-            t_amb = 25.0
-        for i, r in [(ia, a), (ib, b)]:
-            eff_rate = max(r["result"]["effective_cooling_rate"], .05)
-            k = eff_rate / max(r["aust_temp"] - t_amb, 1.0)
-            t = np.logspace(-2, 4, 200)
-            temp = t_amb + (r["aust_temp"] - t_amb) * np.exp(-k * t)
-            fig.add_trace(go.Scatter(x=t, y=temp, mode="lines", name=f"Run {i+1} — {r.get('grade', 'Custom')} (Ø {r.get('diameter_mm', 25)} mm)"))
-        fig.update_xaxes(type="log", title="Time (s)")
-        fig.update_yaxes(title="Temperature (°C)", range=[0, 950])
-        fig.update_layout(height=430, plot_bgcolor="#FFFFFF", paper_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(fig, width="stretch")
-        st.dataframe({"Metric": ["Diameter (mm)", "Cooling Rate (°C/s)", "Ms (°C)", "Martensite (%)", "Retained austenite (%)", "Hardness (HRC)", "Tensile (MPa)"], "Run A": [a.get("diameter_mm", 25), ra["effective_cooling_rate"], ra["Ms"], ra["phases"]["Martensite"], ra["phases"]["Retained austenite"], ra["hardness"], ra["tensile"]], "Run B": [b.get("diameter_mm", 25), rb["effective_cooling_rate"], rb["Ms"], rb["phases"]["Martensite"], rb["phases"]["Retained austenite"], rb["hardness"], rb["tensile"]]}, width="stretch", hide_index=True)
+    fig_hrc.update_layout(
+        title="Radial Hardness Profile (0 mm = Core  --->  Surface)",
+        xaxis_title="Radial Distance from Center (mm)",
+        yaxis_title="Hardness (HRC)",
+        yaxis=dict(range=[20, 68]),
+        template="plotly_white",
+        height=450
+    )
+    st.plotly_chart(fig_hrc, use_container_width=True)
 
-    st.markdown("### Jominy-style hardenability explorer")
-    st.caption("Educational screening only — not measured grade-specific Jominy data.")
-    jc = st.selectbox("Jominy screening grade", list(GRADES), key="j_grade")
-    jc_data = get_grade(jc)
-    jr = st.slider("Quenched-end cooling rate (°C/s)", .5, 100., 50., .5, key="j_rate")
-    jm = st.selectbox("Quenchant", list(MEDIUMS), index=1, key="j_medium")
-    ja = st.slider("Austenitizing temperature (°C)", 750, 1100, 850, 5, key="j_aust")
-    st.plotly_chart(make_jominy_screening(jc_data.get("C", .45), ja, jm, jr, composition=jc_data, grade=jc), width="stretch", config={"displayModeBar": False})
+with tab3:
+    fig_phase = go.Figure()
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_martensite"]*100, stackgroup="one", name="Martensite (%)", line=dict(color="#2563eb")))
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_bainite"]*100, stackgroup="one", name="Bainite (%)", line=dict(color="#f59e0b")))
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_fp"]*100, stackgroup="one", name="Ferrite + Pearlite (%)", line=dict(color="#10b981")))
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_retained"]*100, stackgroup="one", name="Retained Austenite (%)", line=dict(color="#8b5cf6")))
+    fig_phase.update_layout(
+        title="Radial Microstructure Distribution (Core to Surface)",
+        xaxis_title="Radial Distance from Center (mm)",
+        yaxis_title="Phase Fraction (%)",
+        yaxis=dict(range=[0, 100]),
+        template="plotly_white",
+        height=450
+    )
+    st.plotly_chart(fig_phase, use_container_width=True)
 
-with tab_log:
-    render_logbook()
+with tab4:
+    fig_jom = go.Figure()
+    fig_jom.add_trace(go.Scatter(
+        x=jominy_data["j_sixteenths"], y=jominy_data["HRC"], mode="lines+markers",
+        name=f"{grade} Jominy Curve (DI={DI_inch:.2f}\")", line=dict(color="#0284c7", width=3)
+    ))
+    fig_jom.update_layout(
+        title="ASTM A255 Jominy End-Quench Hardenability Curve",
+        xaxis_title="Distance from Quenched End (1/16 inch)",
+        yaxis_title="Hardness (HRC)",
+        yaxis=dict(range=[15, 68]),
+        template="plotly_white",
+        height=450
+    )
+    st.plotly_chart(fig_jom, use_container_width=True)
 
-with tab_guide:
-    render_guide()
+with tab5:
+    report_str = generate_compliance_report(
+        grade, dia_mm, medium, T_aust, soak_min,
+        T_temper if apply_temper else 25.0,
+        t_temper if apply_temper else 0.0,
+        hrc_aq, hrc_final, risk_data, DI_inch
+    )
+    st.text_area("Audit Package Preview", report_str, height=360)
+    st.download_button(
+        label="📥 Download Compliance Report (.txt)",
+        data=report_str,
+        file_name=f"QuenchIQ_Audit_{grade.replace(' ', '_')}.txt",
+        mime="text/plain"
+    )
