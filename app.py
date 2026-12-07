@@ -89,7 +89,8 @@ with tab_compare:
         st.dataframe({"Metric":["Ms °C","Martensite %","Retained austenite %","Hardness HRC","Tensile MPa"],"Run A":[ra["Ms"],ra["phases"]["Martensite"],ra["phases"]["Retained austenite"],ra["hardness"],ra["tensile"]],"Run B":[rb["Ms"],rb["phases"]["Martensite"],rb["phases"]["Retained austenite"],rb["hardness"],rb["tensile"]]},width="stretch",hide_index=True)
     st.markdown("### Jominy-style hardenability explorer"); st.caption("Educational screening only — not measured grade-specific Jominy data.")
     jc=st.selectbox("Jominy screening grade",list(GRADES),key="j_grade"); jc_data=get_grade(jc); jr=st.slider("Base cooling rate (°C/s)",.5,100.,25.,.5,key="j_rate"); jm=st.selectbox("Quenchant",list(MEDIUMS),index=1,key="j_medium"); ja=st.slider("Austenitizing temperature (°C)",750,1100,850,5,key="j_aust")
-    st.plotly_chart(make_jominy_screening(jc_data.get("C",.45),ja,jm,jr),width="stretch",config={"displayModeBar":False})
+    st.plotly_chart(make_jominy_screening(jc_data.get("C", .45), ja, jm, jr, composition=jc_data, grade=jc), width="stretch", config={"displayModeBar": False})
+
 
 with tab_log: render_logbook()
 with tab_guide: render_guide()
