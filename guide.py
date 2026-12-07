@@ -1,29 +1,53 @@
 import streamlit as st
+from engine import run_validation_benchmark
+
 
 def render_guide():
+    st.markdown("### Experimental Benchmark Validation (ASM Handbook Reference)")
+    st.caption(
+        "Live comparison between QuenchIQ 2.5 predictions (Andrews/Barbier Ms + cylindrical lumped-capacitance cooling + Maynier phase hardness) and published ASM Handbook Vol. 4 reference data."
+    )
+    benchmark_rows = run_validation_benchmark()
+    st.dataframe(benchmark_rows, width="stretch", hide_index=True)
+    st.info(
+        "Note on residuals: Minor differences (±5–15 °C in Ms or ±1–3 HRC in hardness) reflect normal variation between representative nominal compositions, simplified 0D lumped cooling, and experimental heat-to-heat scatter."
+    )
+
     st.markdown("### Phase, grade & heat-treatment guide")
     st.caption("A compact learning layer: what the terms mean, what QuenchIQ calculates, and where it deliberately stops.")
-    items=[
-        ("Austenite (γ)","The high-temperature FCC phase from which cooling transformation is screened. QuenchIQ assumes an appropriate austenitized condition; dissolution, homogenization, prior processing and grain growth are not simulated."),
-        ("Steel grade library","QuenchIQ now includes representative screening chemistries for AISI 1045, 1080, 4140, 4340, 52100 and 8620 plus a custom chemistry option. These are representative values, not certified heat-analysis data."),
-        ("Alloying elements","Mn, Ni, Cr and Mo now influence the alloy-sensitive Ms estimates. Additional elements are stored in the chemistry model for future grade-specific relationships. This does not yet create experimental CCT/TTT behavior."),
-        ("Ferrite / Pearlite / Bainite","These transformation products are still allocated by a simplified screening model. Real start/finish temperatures, fractions, morphology and kinetics depend strongly on grade, austenite condition and cooling history."),
-        ("Martensite","A diffusionless product formed as austenite cools below Ms. QuenchIQ uses alloy-sensitive empirical Ms estimates followed by a simplified cooling-path screening factor."),
-        ("Ms and Mf*","Ms is the martensite-start temperature. QuenchIQ displays Andrews and Barbier-style empirical estimates separately and shows their blended value. Mf* remains a screening marker, not an exact measured endpoint."),
-        ("Andrews Ms model","The QuenchIQ implementation uses an alloy-sensitive empirical form: Ms = 539 − 423C − 30.4Mn − 17.7Ni − 12.1Cr − 7.5Mo, with composition in wt%. It is an empirical screening relationship, not a universal law."),
-        ("Barbier-style Ms model","A second alloy-sensitive empirical relationship is shown to expose model spread. Agreement between two equations should not be interpreted as experimental validation."),
-        ("Ac1 / Ac3 / Acm","A1 is the eutectoid critical temperature. Ac3 is the upper critical boundary for hypoeutectoid steel and Acm is the corresponding hypereutectoid screening boundary. These remain simplified Fe–C relationships rather than grade-specific dilatometry."),
-        ("Fe–Fe₃C vs TTT vs CCT","The Fe–Fe₃C diagram describes equilibrium phase relationships. TTT describes isothermal transformation. CCT describes continuous cooling. QuenchIQ's transformation map is still schematic, not an experimental CCT diagram."),
-        ("Cooling condition","Brine, water, oil, air and furnace conditions differ in heat-transfer severity, but a medium name does not uniquely determine a cooling curve. Geometry, section thickness, agitation and quenchant temperature still matter."),
-        ("Tempering","Tempering changes structure and properties of quenched steel. QuenchIQ currently represents it as a simplified property trend; carbide precipitation, detailed kinetics and grade-specific tempering curves are not modeled."),
+    items = [
+        ("Austenite (γ)", "The high-temperature FCC phase from which cooling transformation is screened. QuenchIQ checks austenitizing temperature against alloy-adjusted Ac3/Acm thresholds, though grain growth and carbide dissolution kinetics are not yet simulated."),
+        ("Steel grade library", "QuenchIQ includes representative screening chemistries for AISI 1045, 1080, 4140, 4340, 52100 and 8620 plus a custom chemistry option. These are representative values, not certified mill test reports."),
+        ("Alloying elements & hardenability", "Mn, Ni, Cr and Mo shift Ms, adjust Ac3, retard pearlite/bainite nucleation (shifting the schematic CCT nose right), and contribute to solid-solution hardness."),
+        ("Section geometry & cooling physics", "QuenchIQ estimates cylindrical bar cooling rates (°C/s) using a lumped-capacitance heat-transfer model driven by bar diameter (mm), quenchant heat-transfer coefficient h (W/m²·K), and bath temperature."),
+        ("Martensite & Koistinen–Marburger", "A diffusionless product formed below Ms. QuenchIQ computes Ms via Andrews and Barbier empirical models and estimates temperature-dependent transformation fraction via the Koistinen–Marburger equation."),
+        ("Ms models (Andrews vs. Barbier)", "Andrews (1965) is a linear model calibrated on low-to-medium alloy steels, while Barbier includes nonlinear alloy interactions. Showing both exposes empirical model spread rather than claiming a single exact value."),
+        ("Maynier phase hardness & ASTM E140", "Composite hardness is calculated using Maynier et al. (1978) composition- and cooling-rate-dependent Vickers hardness equations for Martensite, Bainite, and Ferrite/Pearlite, combined via Rule of Mixtures and converted to HRC via ASTM E140."),
+        ("Ferrite / Pearlite / Bainite", "Diffusional and intermediate products allocated by a hardenability-shifted screening model. Exact volume fractions and morphologies require grade-specific experimental CCT/TTT curves."),
+        ("Tempering", "Tempering reduces brittleness and hardness of as-quenched martensite. QuenchIQ applies an alloy-sensitive softening trend (accounting for Mo/Cr temper resistance), without modeling specific carbide precipitation stages."),
     ]
-    for title,body in items:
-        with st.expander(title): st.write(body)
-    st.markdown("### What QuenchIQ can do")
-    st.markdown("""- Select a representative steel grade or edit its screening chemistry.\n- Compare alloy-sensitive Ms estimates using two empirical relationships.\n- Explore Ac1/Ac3/Acm screening boundaries, estimated Ms and a nominal Mf* marker.\n- Visualize a selected cooling path against a schematic transformation map.\n- Compare saved runs and inspect how chemistry and process changes alter screening outputs.\n- Use the Jominy-style explorer as a conceptual hardenability learning aid.""")
+    for title, body in items:
+        with st.expander(title):
+            st.write(body)
+
+    st.markdown("### What QuenchIQ 2.5 can do")
+    st.markdown("""- Select standard AISI steel grades or customize 13 alloying elements (wt%).
+- Calculate cylindrical cooling rates from bar diameter (5–150 mm), quenchant medium, and bath temperature.
+- Compare alloy-sensitive Ms estimates (Andrews vs. Barbier) and alloy-adjusted Ac3/Acm critical temperatures.
+- Predict composite hardness (HRC) using peer-reviewed Maynier phase-hardness equations and ASTM E140 conversion.
+- Validate model predictions live against published ASM Handbook benchmark cases.
+- Save runs, compare cooling paths side-by-side, explore Jominy hardenability trends, and export engineering reports.""")
+
     st.markdown("### Model boundaries")
-    st.markdown("""<div class="limit-card"><b>QuenchIQ is an educational screening model — not a production heat-treatment calculator.</b><br><br><b>Now supported:</b><br>• representative grade chemistry<br>• editable C, Mn, Si, Cr, Ni, Mo, V, Cu, W, Co, Al, P and S fields<br>• alloy-sensitive Ms screening<br><br><b>Still not modeled as validated engineering data:</b><br>• experimental grade-specific TTT/CCT curves or measured transformation kinetics<br>• real component cooling curves or heat-transfer coefficients<br>• section size, geometry, agitation or quenchant-temperature effects<br>• prior-austenite grain size and detailed austenitizing history<br>• detailed retained-austenite evolution<br>• detailed bainite, pearlite or carbide morphology/kinetics<br>• experimentally measured hardness, yield strength or tensile strength<br>• detailed tempering reactions and carbide precipitation</div>""",unsafe_allow_html=True)
-    st.markdown("### Why real engineering data matters")
-    st.info("For an engineering heat-treatment decision, use the actual heat chemistry, validated grade-specific TTT/CCT data, process records and laboratory measurements. Useful validation methods include dilatometry, hardness testing and metallography; tensile testing may be required when strength properties are specified.")
+    st.markdown("""<div class="limit-card"><b>QuenchIQ 2.5 is a physics-informed educational screening tool — not a certified industrial FEA/thermokinetic solver.</b><br><br><b>Now modeled:</b><br>• Representative AISI steel grade library & custom chemistry<br>• Alloy-sensitive Ms/Mf (Andrews & Barbier) and Ac3/Acm boundaries<br>• Cylindrical lumped-capacitance heat transfer (diameter, quenchant h, bath temp)<br>• Alloy-shifted CCT nose & hardenability trends<br>• Maynier et al. (1978) phase-fraction Vickers hardness & ASTM E140 HRC conversion<br><br><b>Still outside model scope:</b><br>• Digitized experimental grade-specific TTT/CCT datasets (e.g., Atlas of Isothermal/CCT Diagrams)<br>• 1D/3D spatial thermal gradients (surface vs. core cooling in thick sections, Biot number > 0.1)<br>• Prior-austenite grain size (ASTM grain number) & soaking time kinetics<br>• Boiling-curve vapor-blanket / nucleate-boiling transitions during quenching<br>• Detailed tempering carbide precipitation & secondary hardening peaks</div>""", unsafe_allow_html=True)
+
     st.markdown("### References & model basis")
-    st.markdown("""**Koistinen–Marburger:** used for the temperature-driven martensite estimate below Ms.\n\n**Andrews-type Ms:** alloy-sensitive empirical relationship used for screening.\n\n**Barbier-style Ms:** second empirical estimate used to expose model spread.\n\n**Fe–C phase relationships:** used for approximate A1, Ac3 and Acm screening boundaries.\n\n**TTT/CCT:** used only as conceptual context; QuenchIQ does not yet plot published experimental transformation datasets.\n\n**Model status:** grade chemistry and Ms/Mf screening are now more realistic, but transformation kinetics, cooling physics and mechanical properties remain educational approximations.""")
+    st.markdown("""**Andrews, K. W. (1965):** Empirical formulae for the calculation of some transformation temperatures, *J. Iron Steel Inst.*, 203, 721–727.
+
+**Barbier, D. (2014):** Extension of the martensite transformation temperature relation to larger alloying elements and contents, *Adv. Eng. Mater.*, 16(1), 122–127.
+
+**Koistinen, D. P. & Marburger, R. E. (1959):** A general equation prescribing the extent of the austenite-martensite transformation in pure iron-carbon alloys and plain carbon steels, *Acta Metall.*, 7(1), 59–60.
+
+**Maynier, P., Dollet, J., & Bastien, P. (1978):** Prediction of microstructure via empirical formulas based on CCT diagrams, *Hardenability Concepts with Applications to Steel*, AIME, 163–176.
+
+**ASM Handbook, Vol. 4 (1991):** *Heat Treating*, ASM International (benchmark reference values for AISI 1045, 4140, 4340, and 8620).""")
