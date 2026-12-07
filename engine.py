@@ -92,7 +92,7 @@ def critical_boundary_label(c):
     return "A1"
 
 
-def koistinen_marbürger_martensite(ms, final_temperature=ROOM_TEMPERATURE_C):
+def koistinen_marburger_martensite(ms, final_temperature=ROOM_TEMPERATURE_C):
     if final_temperature >= ms:
         return 0.0
     return _clamp((1.0 - exp(-KOISTINEN_MARBURGER_ALPHA * (ms - final_temperature))) * 100.0, 0.0, 100.0)
@@ -103,7 +103,6 @@ def effective_cooling_rate(medium, base_rate):
 
 
 def physics_cooling_rate(medium: str, aust_temp: float, diameter_mm: float = 25.0, quenchant_temp: float = 25.0) -> float:
-    """Calculates average cylindrical cooling rate (°C/s) via lumped-capacitance heat transfer."""
     h = MEDIUM_INFO[medium]["h_wm2k"]
     rho_cp = 3.8e6
     d_m = max(diameter_mm, 2.0) / 1000.0
@@ -133,7 +132,7 @@ def _screening_phase_fractions(inputs, ms, rate):
     slow = _clamp(1.0 - 0.55 * ratio, 0.0, 1.0)
     bypass = 1.0 / (1.0 + exp(-3.0 * (ratio - 1.0)))
 
-    km = koistinen_marbürger_martensite(ms)
+    km = koistinen_marburger_martensite(ms)
     mart = km * bypass
     high_c = _clamp((c - 0.65) / 0.75, 0.0, 1.0)
     ra = max(0.0, 100.0 - km) * bypass * high_c * 0.55
@@ -160,7 +159,6 @@ def _screening_phase_fractions(inputs, ms, rate):
 
 
 def _hv_to_hrc(hv: float) -> float:
-    """Converts Vickers Hardness (HV) to Rockwell C (HRC) via ASTM E140 polynomial fit."""
     if hv <= 210.0:
         return 15.0
     hrc = 115.6 - (19500.0 / hv) - (3.5e5 / (hv ** 2))
@@ -168,10 +166,6 @@ def _hv_to_hrc(hv: float) -> float:
 
 
 def _hardness_estimate(c, phases, temper, temper_temp, comp=None, cooling_rate_cs=25.0):
-    """
-    Calculates composite Vickers hardness (HV) via Maynier et al. (1978) phase-hardness
-    equations and Rule of Mixtures, then converts to HRC (ASTM E140).
-    """
     comp = comp or {}
     si = comp.get("Si", 0.25)
     mn = comp.get("Mn", 0.70)
@@ -267,3 +261,12 @@ def simulate(
         "Ms_andrews": ms_a,
         "Ms_barbier": ms_b,
         "hardness": hardness,
+        "tensile": tensile,
+        "yield_strength": ys,
+        "primary_phase": display,
+        "phase_primary_key": primary,
+        "classification": classification,
+        "critical_temperature": critical,
+        "critical_boundary": boundary,
+        "aust_target": target,
+        "aust_temp_ok": aust_temp >= target,
