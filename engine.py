@@ -253,7 +253,7 @@ def simulate(
         "Pearlite": "The cooling rate is slow enough for full diffusional decomposition into pearlite.",
     }
 
-           return {
+    return {
         "inputs": inputs,
         "phases": phases,
         "Ms": ms,
