@@ -267,14 +267,10 @@ def predict_radial_hardness(time_arr, T_history, phase_results, comp):
 # =====================================================================
 
 if __name__ == "__main__":
-    # Example: AISI 4140 Steel, 50mm Diameter Bar (25mm radius), Oil Quenched
     aisi_4140 = {'C': 0.40, 'Mn': 0.85, 'Si': 0.25, 'Cr': 1.00, 'Ni': 0.15, 'Mo': 0.20}
-    
-    # 1. Calculate Critical Temps first to pass Ms to Thermal Engine
     d_g, g_num = calculate_pags(T_aust_C=850.0, soak_time_min=30.0)
     crit = calculate_critical_temps(aisi_4140, d_g)
 
-    # 2. Run Phase 1 Thermal Solver
     t_arr, r_arr, T_hist = solve_1d_thermal_engine(
         radius_m=0.025,
         T_initial=850.0,
@@ -285,20 +281,13 @@ if __name__ == "__main__":
         n_nodes=21
     )
 
-    # 3. Run Phase 2 Metallurgical Solver
     phases = simulate_phase_transformations(t_arr, T_hist, aisi_4140, T_aust_C=850.0, soak_time_min=30.0)
     hrc_curve = predict_radial_hardness(t_arr, T_hist, phases, aisi_4140)
 
-    print(f"=== AISI 4140 (50mm Dia, Oil Quench) ===")
-    print(f"PAGS: {phases['PAGS_um']:.1f} µm (ASTM G = {phases['ASTM_G']:.1f}) | Ms = {crit['Ms']:.1f}°C")
     print("Radius (mm) | Martensite (%) | Bainite (%) | Ferrite/Pearlite (%) | Hardness (HRC)")
-    print("-" * 80)
-    
-    # Core (0), 1/4-Radius (5), Mid-Radius (10), 3/4-Radius (15), Surface (20)
-    for idx in:
+    for idx in range(0, 21, 5):
         r_mm = r_arr[idx] * 1000.0
         m_pct = phases["X_martensite"][idx] * 100
         b_pct = phases["X_bainite"][idx] * 100
         fp_pct = phases["X_fp"][idx] * 100
         print(f"{r_mm:11.1f} | {m_pct:14.1f} | {b_pct:11.1f} | {fp_pct:20.1f} | {hrc_curve[idx]:14.1f}")
-
