@@ -32,7 +32,7 @@ def tdma_solver(a, b, c, d):
 
 def get_steel_k(T):
     """
-    Temperature-dependent thermal conductivity k(T) [W/(m.K)] for low-alloy steel (e.g., AISI 4140).
+    Temperature-dependent thermal conductivity k(T) [W/(m.K)] for low-alloy steel.
     """
     T_arr = np.array([20, 200, 400, 600, 750, 800, 900])
     k_arr = np.array([42.6, 42.2, 37.7, 33.1, 28.5, 26.0, 27.2])
@@ -41,7 +41,7 @@ def get_steel_k(T):
 
 def get_steel_cp(T):
     """
-    Temperature-dependent specific heat capacity cp(T) [J/(kg.K)] including Curie point peak (~750°C).
+    Base specific heat capacity cp(T) [J/(kg.K)] including Curie point peak (~750°C).
     """
     T_arr = np.array([20, 200, 400, 600, 700, 750, 800, 900])
     cp_arr = np.array([473, 519, 586, 712, 850, 1150, 620, 640])
@@ -65,22 +65,54 @@ def get_quenchant_h(T_surf, medium="oil", agitation=1.0):
         T_points = np.array([20, 150, 300, 480, 620, 850])
         h_points = np.array([450, 1100, 3200, 3800, 650, 300])
 
-    # Agitation factor (0.5 = still, 1.0 = moderate, 1.5 = vigorous)
     h_val = np.interp(T_surf, T_points, h_points) * agitation
     return float(h_val)
 
 
 # =====================================================================
-# Nonlinear 1D Radial Crank-Nicolson Solver
+# MILESTONE 1C: Latent Heat Source & Effective Cp Coupling
 # =====================================================================
 
-def solve_1d_nonlinear_quench(
+def get_latent_heat_cp_boost(T, cooling_rate, Ms=350.0, Mf=150.0, Ar3=720.0, Ar1=650.0):
+    """
+    Phase transformation ke dauran kharij hone wali latent heat ko
+    Effective Specific Heat (cp_eff = cp + dH/dT) mein shamil karta hai.
+    - Diffusional (Ferrite/Pearlite): ~75,000 J/kg (slow cooling mein Ar3 se Ar1 ke darmiyan)
+    - Displacive (Martensite): ~80,000 J/kg (fast cooling mein Ms se Mf ke darmiyan)
+    """
+    cp_latent = np.zeros_like(T, dtype=float)
+    
+    # Latent heat values [J/kg]
+    dH_diffusional = 75000.0
+    dH_martensite = 80000.0
+
+    for i in range(len(T)):
+        # Agar cooling rate slow/moderate hai (< 25 °C/s), toh diffusional transformation hogi
+        if abs(cooling_rate[i]) < 25.0 and (Ar1 <= T[i] <= Ar3):
+            dT_range = max(Ar3 - Ar1, 1.0)
+            cp_latent[i] = dH_diffusional / dT_range
+
+        # Agar temperature Ms aur Mf ke darmiyan hai, toh martensitic latent heat release hogi
+        elif Mf <= T[i] <= Ms:
+            dT_range = max(Ms - Mf, 1.0)
+            cp_latent[i] = dH_martensite / dT_range
+
+    return cp_latent
+
+
+# =====================================================================
+# Complete Phase 1: 1D Radial Nonlinear Thermal Solver (with Latent Heat)
+# =====================================================================
+
+def solve_1d_thermal_engine(
     radius_m=0.025,       # 25 mm radius (50 mm diameter bar)
     T_initial=850.0,      # Austenitizing temperature (°C)
     T_fluid=30.0,         # Bath temperature (°C)
     medium="oil",         # "water", "oil", or "polymer"
     agitation=1.0,        # Agitation multiplier
     rho=7850.0,           # Density (kg/m^3)
+    Ms=350.0,             # Martensite start temp (°C)
+    Mf=150.0,             # Martensite finish temp (°C)
     total_time=40.0,      # Total time (s)
     dt=0.05,              # Time step (s)
     n_nodes=51            # Radial nodes
@@ -93,15 +125,22 @@ def solve_1d_nonlinear_quench(
 
     T_history = np.zeros((n_steps + 1, n_nodes))
     T = np.full(n_nodes, T_initial, dtype=float)
+    T_prev = T.copy()
     T_history[0, :] = T
 
     for step in range(1, n_steps + 1):
-        # Har node ke current temperature par k(T) aur cp(T) calculate karein
-        k_nodes = get_steel_k(T)
-        cp_nodes = get_steel_cp(T)
-        alpha_nodes = k_nodes / (rho * cp_nodes)
+        # Har node ka cooling rate (°C/s) calculate karein
+        cooling_rate = (T - T_prev) / dt
 
-        # Surface temperature par dynamic h(T) calculate karein
+        # Base properties k(T) aur cp(T)
+        k_nodes = get_steel_k(T)
+        cp_base = get_steel_cp(T)
+        
+        # Latent heat ka izafa (Effective Cp)
+        cp_latent = get_latent_heat_cp_boost(T, cooling_rate, Ms=Ms, Mf=Mf)
+        cp_eff = cp_base + cp_latent
+
+        alpha_nodes = k_nodes / (rho * cp_eff)
         h_surf = get_quenchant_h(T[-1], medium=medium, agitation=agitation)
 
         a = np.zeros(n_nodes - 1)
@@ -118,11 +157,10 @@ def solve_1d_nonlinear_quench(
         # 2. Interior Nodes (i = 1 to n_nodes - 2)
         for i in range(1, n_nodes - 1):
             r_i = r[i]
-            # Interface conductivities (harmonic/arithmetic mean between adjacent nodes)
             k_minus = 0.5 * (k_nodes[i - 1] + k_nodes[i])
             k_plus = 0.5 * (k_nodes[i] + k_nodes[i + 1])
 
-            cap = rho * cp_nodes[i] * (dr ** 2) / dt
+            cap = rho * cp_eff[i] * (dr ** 2) / dt
             coeff_minus = 0.5 * (k_minus / cap) * (1.0 - dr / (2.0 * r_i))
             coeff_plus = 0.5 * (k_plus / cap) * (1.0 + dr / (2.0 * r_i))
 
@@ -151,20 +189,21 @@ def solve_1d_nonlinear_quench(
             + 2.0 * Fo_surf * Biot_grid * factor_surf * T_fluid
         )
 
-        # Solve tridiagonal system
+        # Update temperatures
+        T_prev = T.copy()
         T = tdma_solver(a, b, c, d)
         T_history[step, :] = T
 
     return time_array, r, T_history
 
 
-# --- Testing Oil vs Water Quenching ---
+# --- Phase 1 Verification Run ---
 if __name__ == "__main__":
-    for med in ["oil", "water"]:
-        t_arr, r_arr, T_hist = solve_1d_nonlinear_quench(medium=med, total_time=20.0)
-        print(f"\n=== Quench Medium: {med.upper()} ===")
-        print("Time (s) | Core (°C) | Mid-Radius (°C) | Surface (°C)")
-        print("-" * 55)
-        for t_check in [0.0, 2.0, 5.0, 10.0, 20.0]:
-            idx = int(t_check / 0.05)
-            print(f"{t_check:8.1f} | {T_hist[idx, 0]:9.2f} | {T_hist[idx, 25]:15.2f} | {T_hist[idx, -1]:12.2f}")
+    t_arr, r_arr, T_hist = solve_1d_thermal_engine(medium="oil", total_time=30.0)
+    print("=== Phase 1 Complete: Oil Quench (50mm Dia Bar with Latent Heat) ===")
+    print("Time (s) | Core (°C) | 1/4-Radius (°C) | Surface (°C)")
+    print("-" * 60)
+    for t_check in [0.0, 2.0, 5.0, 10.0, 15.0, 25.0, 30.0]:
+        idx = int(t_check / 0.05)
+        # Node 0 = Core, Node 37 = 3/4 from center (1/4 depth from surface), Node 50 = Surface
+        print(f"{t_check:8.1f} | {T_hist[idx, 0]:9.2f} | {T_hist[idx, 37]:15.2f} | {T_hist[idx, -1]:12.2f}")
