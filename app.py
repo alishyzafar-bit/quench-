@@ -180,8 +180,7 @@ with tab2:
     fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_aq, mode="lines+markers", name="As-Quenched (HRC)", line=dict(color="#f87171", width=2.5)))
     if apply_temper:
         fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_final, mode="lines+markers", name=f"Tempered ({T_temper:.0f}°C)", line=dict(color="#34d399", width=3)))
-
-    if chem_mode == "Nominal":
+            if chem_mode == "Nominal":
         with st.spinner("Computing AISI Min/Max Chemistry Hardenability Band..."):
             band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min, agitation=agitation, T_fluid=T_fluid)
             fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Limit", line=dict(color="rgba(148,163,184,0.4)", dash="dot")))
@@ -199,6 +198,72 @@ with tab2:
         height=450
     )
     st.plotly_chart(fig_hrc, use_container_width=True)
+
+with tab_2d:
+    st.subheader("2D Circular Cross-Section Hardness Map")
+    st.caption("Visualizes the internal hardness distribution across the cut face of the steel bar (Center = Core, Edge = Surface).")
+
+    col_2d_opt, col_2d_info = st.columns([1, 2])
+    with col_2d_opt:
+        view_state = st.radio(
+            "Select Hardness State",
+            ["Final (After Tempering)" if apply_temper else "As-Quenched", "As-Quenched (Before Tempering)"],
+            horizontal=False
+        )
+    active_hrc = hrc_final if view_state.startswith("Final") else hrc_aq
+
+    # 2D circular grid banayein (-R se +R tak)
+    R_max = dia_mm / 2.0
+    grid_res = 220
+    x_lin = np.linspace(-R_max, R_max, grid_res)
+    y_lin = np.linspace(-R_max, R_max, grid_res)
+    X_grid, Y_grid = np.meshgrid(x_lin, y_lin)
+    R_grid = np.sqrt(X_grid**2 + Y_grid**2)
+
+    # Radial hardness ko 2D circle par map karein aur bar ke bahar ka hissa blank (NaN) rakhein
+    H_grid = np.interp(R_grid, r_mm, active_hrc)
+    H_grid[R_grid > R_max] = np.nan
+
+    fig_2d = go.Figure(data=go.Heatmap(
+        x=x_lin,
+        y=y_lin,
+        z=H_grid,
+        colorscale="Turbo",  # Blue (Soft/Core) -> Green/Yellow -> Red (Hard/Surface)
+        zmin=20,
+        zmax=65,
+        colorbar=dict(title="Hardness<br>(HRC)", ticksuffix=" HRC"),
+        hovertemplate="X: %{x:.1f} mm<br>Y: %{y:.1f} mm<br>Hardness: %{z:.1f} HRC<extra></extra>"
+    ))
+
+    # Bar ki bahari boundary (outer circle) draw karein
+    theta_c = np.linspace(0, 2 * np.pi, 200)
+    fig_2d.add_trace(go.Scatter(
+        x=R_max * np.cos(theta_c),
+        y=R_max * np.sin(theta_c),
+        mode="lines",
+        line=dict(color="#f8fafc", width=2.5),
+        name="Bar Surface",
+        showlegend=False,
+        hoverinfo="skip"
+    ))
+
+    fig_2d.update_layout(
+        title=f"{grade} ({dia_mm:.0f} mm Dia) — Cross-Section Hardness ({view_state})",
+        xaxis=dict(title="Width (mm)", scaleanchor="y", scaleratio=1, showgrid=False, zeroline=False),
+        yaxis=dict(title="Height (mm)", showgrid=False, zeroline=False),
+        template="plotly_dark",
+        height=540
+    )
+    st.plotly_chart(fig_2d, use_container_width=True)
+
+    # Exhibition judges ke liye quick summary line
+    diff_hrc = active_hrc[-1] - active_hrc[0]
+    if diff_hrc < 3.0:
+        st.success(f"**Through-Hardened:** Surface ({active_hrc[-1]:.1f} HRC) aur Core ({active_hrc[0]:.1f} HRC) mein sirf {diff_hrc:.1f} HRC ka farq hai—poora bar andar tak sakht hai.")
+    else:
+        st.info(f"**Case / Gradient Hardened:** Surface ({active_hrc[-1]:.1f} HRC) Core ({active_hrc[0]:.1f} HRC) se {diff_hrc:.1f} HRC zyada sakht hai (Hard outer shell, tough core).")
+
+
 with tab3:
     fig_phase = go.Figure()
     fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_martensite"]*100, stackgroup="one", name="Martensite (%)", line=dict(color="#38bdf8")))
