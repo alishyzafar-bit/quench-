@@ -1,5 +1,6 @@
 import numpy as np
 
+
 def tdma_solver(a, b, c, d):
     """
     Thomas Algorithm (Tridiagonal Matrix Algorithm) for fast 1D implicit solving.
@@ -41,7 +42,7 @@ def get_steel_k(T):
 
 def get_steel_cp(T):
     """
-    Base specific heat capacity cp(T) [J/(kg.K)] including Curie point peak (~750°C).
+    Base specific heat capacity cp(T) [J/(kg.K)] including Curie point peak (~750°C)
     """
     T_arr = np.array([20, 200, 400, 600, 700, 750, 800, 900])
     cp_arr = np.array([473, 519, 586, 712, 850, 1150, 620, 640])
@@ -81,18 +82,18 @@ def get_latent_heat_cp_boost(T, cooling_rate, Ms=350.0, Mf=150.0, Ar3=760.0, Ar1
     - Displacive (Martensite): ~80,000 J/kg (fast cooling mein Ms se Mf ke darmiyan)
     """
     cp_latent = np.zeros_like(T, dtype=float)
-    
+
     # Latent heat values [J/kg]
     dH_diffusional = 75000.0
     dH_martensite = 80000.0
 
     for i in range(len(T)):
-        # Agar cooling rate slow/moderate hai (< 25 °C/s), toh diffusional transformation hogi
+        # Agar cooling rate slow/moderate hai (< 25 °C/s), toh diffusional transformation
         if Ar1 <= T[i] <= Ar3:
             dT_range = max(Ar3 - Ar1, 1.0)
             cp_latent[i] = dH_diffusional / dT_range
 
-        # Agar temperature Ms aur Mf ke darmiyan hai, toh martensitic latent heat release hogi
+        # Agar temperature Ms aur Mf ke darmiyan hai, toh martensitic latent heat release
         elif Mf <= T[i] <= Ms:
             dT_range = max(Ms - Mf, 1.0)
             cp_latent[i] = dH_martensite / dT_range
@@ -141,7 +142,7 @@ def solve_1d_thermal_engine(
         # Base properties k(T) aur cp(T)
         k_nodes = get_steel_k(T)
         cp_base = get_steel_cp(T)
-        
+
         # Latent heat ka izafa (Effective Cp)
         cp_latent = get_latent_heat_cp_boost(T, cooling_rate, Ms=Ms, Mf=Mf)
         cp_eff = cp_base + cp_latent
@@ -201,15 +202,3 @@ def solve_1d_thermal_engine(
         T_history[step, :] = T
 
     return time_array, r, T_history
-
-
-# --- Phase 1 Verification Run ---
-if __name__ == "__main__":
-    t_arr, r_arr, T_hist = solve_1d_thermal_engine(medium="oil", total_time=30.0)
-    print("=== Phase 1 Complete: Oil Quench (50mm Dia Bar with Latent Heat) ===")
-    print("Time (s) | Core (°C) | 1/4-Radius (°C) | Surface (°C)")
-    print("-" * 60)
-    for t_check in [0.0, 2.0, 5.0, 10.0, 15.0, 25.0, 30.0]:
-        idx = int(t_check / 0.05)
-        # Node 0 = Core, Node 37 = 3/4 from center (1/4 depth from surface), Node 50 = Surface
-        print(f"{t_check:8.1f} | {T_hist[idx, 0]:9.2f} | {T_hist[idx, 37]:15.2f} | {T_hist[idx, -1]:12.2f}")
