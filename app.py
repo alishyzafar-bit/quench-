@@ -96,7 +96,6 @@ radius_m = (dia_mm / 2.0) / 1000.0
 sim_time = recommended_sim_time(dia_mm, medium, agitation)
 dt_sim = max(0.05, sim_time / 6000.0)
 
-
 @st.cache_data(show_spinner="Running quench simulation...")
 def run_simulation(comp_items, dia_mm, T_aust, soak_min, medium, agitation, T_fluid,
                    apply_temper, T_temper, t_temper, sim_time, dt_sim):
@@ -118,7 +117,6 @@ def run_simulation(comp_items, dia_mm, T_aust, soak_min, medium, agitation, T_fl
     risk = assess_quench_crack_risk(t_arr, T_hist, phases, comp, medium=medium, agitation=agitation)
     jominy = predict_jominy_curve(comp, T_aust_C=T_aust, soak_time_min=soak_min)
     return d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases, hrc_aq, hrc_final, hjp, risk, jominy
-
 
 (d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases,
  hrc_aq, hrc_final, hjp, risk_data, jominy_data) = run_simulation(
@@ -148,7 +146,7 @@ else:
     st.success(f"Status: {risk_data['risk_level']}")
 
 # =====================================================================
-# INTERACTIVE CHARTS (6 TABS)
+# INTERACTIVE CHARTS (7 TABS)
 # =====================================================================
 tab1, tab2, tab_2d, tab3, tab4, tab5, tab6 = st.tabs([
     "📉 1D Cooling Curves",
@@ -180,7 +178,8 @@ with tab2:
     fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_aq, mode="lines+markers", name="As-Quenched (HRC)", line=dict(color="#f87171", width=2.5)))
     if apply_temper:
         fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_final, mode="lines+markers", name=f"Tempered ({T_temper:.0f}°C)", line=dict(color="#34d399", width=3)))
-            if chem_mode == "Nominal":
+
+    if chem_mode == "Nominal":
         with st.spinner("Computing AISI Min/Max Chemistry Hardenability Band..."):
             band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min, agitation=agitation, T_fluid=T_fluid)
             fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Limit", line=dict(color="rgba(148,163,184,0.4)", dash="dot")))
@@ -198,7 +197,6 @@ with tab2:
         height=450
     )
     st.plotly_chart(fig_hrc, use_container_width=True)
-
 with tab_2d:
     st.subheader("2D Circular Cross-Section Hardness Map")
     st.caption("Visualizes the internal hardness distribution across the cut face of the steel bar (Center = Core, Edge = Surface).")
@@ -262,7 +260,6 @@ with tab_2d:
         st.success(f"**Through-Hardened:** Surface ({active_hrc[-1]:.1f} HRC) aur Core ({active_hrc[0]:.1f} HRC) mein sirf {diff_hrc:.1f} HRC ka farq hai—poora bar andar tak sakht hai.")
     else:
         st.info(f"**Case / Gradient Hardened:** Surface ({active_hrc[-1]:.1f} HRC) Core ({active_hrc[0]:.1f} HRC) se {diff_hrc:.1f} HRC zyada sakht hai (Hard outer shell, tough core).")
-
 
 with tab3:
     fig_phase = go.Figure()
