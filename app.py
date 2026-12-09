@@ -3,14 +3,14 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
-from thermal_solver_1d import solve_1d_thermal_engine
+from thermal_solver_1d import solve_1d_thermal_engine, recommended_sim_time
 from metallurgy_solver_1d import (
     calculate_pags,
     calculate_critical_temps,
     simulate_phase_transformations,
     predict_radial_hardness,
 )
-from jominy_calibration import calculate_ideal_diameter_DI, predict_jominy_curve
+from jominy_calibration import calculate_ideal_diameter_DI, predict_jominy_curve, validation_summary
 from industrial_features import (
     AISI_TOLERANCE_BANDS,
     calculate_tempered_hardness,
@@ -20,7 +20,7 @@ from industrial_features import (
 )
 
 st.set_page_config(
-    page_title="QuenchIQ Industrial TMM Simulator",
+    page_title="QuenchIQ Quench Simulator",
     page_icon="🔥",
     layout="wide"
 )
@@ -46,8 +46,14 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-st.title("🔥 QuenchIQ — Industrial Thermomechanical-Metallurgical (TMM) Simulator")
-st.caption("1D Radial Finite-Difference Thermal Solver • JMAK/Scheil & KM Kinetics • ASTM A255 Jominy • AIAG CQI-9 / AMS 2759")
+st.title("QuenchIQ — Quench & Temper Simulator")
+st.caption("1D radial finite-difference solver • JMAK/Scheil + Koistinen-Marburger kinetics • ASTM A255-style Jominy • Educational screening tool")
+_val = validation_summary()
+st.info(
+    f"Screening model, not a certified design tool. Jominy fit error vs. {_val['n_grades']} benchmark grades: "
+    f"RMSE {_val['overall_rmse']:.1f} HRC (max {_val['max_abs_error']:.1f} HRC). "
+    "Confirm with measured hardness before any production decision."
+)
 
 # =====================================================================
 # SIDEBAR INPUTS
@@ -87,35 +93,43 @@ t_temper = st.sidebar.slider("Tempering Time (hours)", 0.5, 8.0, 2.0, 0.5, disab
 # RUN 4-PHASE SIMULATION ENGINE
 # =====================================================================
 radius_m = (dia_mm / 2.0) / 1000.0
-sim_time = max(30.0, dia_mm * 1.2)
+sim_time = recommended_sim_time(dia_mm, medium, agitation)   # long enough for the core to cool fully
+dt_sim = max(0.05, sim_time / 6000.0)
 
-d_gamma, astm_G = calculate_pags(T_aust, soak_min)
-crit = calculate_critical_temps(comp, d_gamma)
-DI_inch, DI_mm = calculate_ideal_diameter_DI(comp, astm_G)
 
-t_arr, r_arr, T_hist = solve_1d_thermal_engine(
-    radius_m=radius_m,
-    T_initial=T_aust,
-    T_fluid=T_fluid,
-    medium=medium,
-    agitation=agitation,
-    Ms=crit["Ms"],
-    total_time=sim_time,
-    dt=0.05,
-    n_nodes=31
+@st.cache_data(show_spinner="Running quench simulation...")
+def run_simulation(comp_items, dia_mm, T_aust, soak_min, medium, agitation, T_fluid,
+                   apply_temper, T_temper, t_temper, sim_time, dt_sim):
+    comp = dict(comp_items)
+    radius_m = (dia_mm / 2.0) / 1000.0
+    d_gamma, astm_G = calculate_pags(T_aust, soak_min)
+    crit = calculate_critical_temps(comp, d_gamma)
+    DI_inch, DI_mm = calculate_ideal_diameter_DI(comp, astm_G)
+    t_arr, r_arr, T_hist = solve_1d_thermal_engine(
+        radius_m=radius_m, T_initial=T_aust, T_fluid=T_fluid, medium=medium, agitation=agitation,
+        Ms=crit["Ms"], total_time=sim_time, dt=dt_sim, n_nodes=31,
+    )
+    phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=T_aust, soak_time_min=soak_min)
+    hrc_aq = predict_radial_hardness(t_arr, T_hist, phases, comp)
+    if apply_temper:
+        hrc_final, hjp = calculate_tempered_hardness(hrc_aq, phases, comp, T_temper_C=T_temper, time_hours=t_temper)
+    else:
+        hrc_final, hjp = hrc_aq.copy(), 0.0
+    risk = assess_quench_crack_risk(t_arr, T_hist, phases, comp, medium=medium, agitation=agitation)
+    jominy = predict_jominy_curve(comp, T_aust_C=T_aust, soak_time_min=soak_min)
+    return d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases, hrc_aq, hrc_final, hjp, risk, jominy
+
+
+(d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases,
+ hrc_aq, hrc_final, hjp, risk_data, jominy_data) = run_simulation(
+    tuple(sorted(comp.items())), dia_mm, T_aust, soak_min, medium, agitation, T_fluid,
+    apply_temper, T_temper, t_temper, sim_time, dt_sim,
 )
 r_mm = r_arr * 1000.0
 
-phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=T_aust, soak_time_min=soak_min)
-hrc_aq = predict_radial_hardness(t_arr, T_hist, phases, comp)
+if T_hist[-1, 0] > 200.0:
+    st.warning(f"Core is still {T_hist[-1, 0]:.0f} °C at the end of the simulated window; results for large sections are incomplete.")
 
-if apply_temper:
-    hrc_final, hjp = calculate_tempered_hardness(hrc_aq, phases, comp, T_temper_C=T_temper, time_hours=t_temper)
-else:
-    hrc_final, hjp = hrc_aq.copy(), 0.0
-
-risk_data = assess_quench_crack_risk(t_arr, T_hist, phases, comp, medium=medium, agitation=agitation)
-jominy_data = predict_jominy_curve(comp, T_aust_C=T_aust, soak_time_min=soak_min)
 # =====================================================================
 # TOP KPI METRICS
 # =====================================================================
@@ -127,11 +141,11 @@ col4.metric("Ms / PAGS", f"{crit['Ms']:.0f} °C", f"{d_gamma:.1f} µm (G={astm_G
 col5.metric("Crack Risk Index", f"{risk_data['crack_risk_score']:.0f} / 100", f"ΔTmax: {risk_data['max_delta_T_C']:.0f}°C")
 
 if risk_data["crack_risk_score"] >= 65:
-    st.error(f"⚠️ Audit Warning: {risk_data['risk_level']}")
+    st.error(f"Warning: {risk_data['risk_level']}")
 elif risk_data["crack_risk_score"] >= 35:
-    st.warning(f"⚡ Process Note: {risk_data['risk_level']}")
+    st.warning(f"Note: {risk_data['risk_level']}")
 else:
-    st.success(f"✅ Process Status: {risk_data['risk_level']}")
+    st.success(f"Status: {risk_data['risk_level']}")
 
 # =====================================================================
 # INTERACTIVE CHARTS (6 TABS)
@@ -141,7 +155,7 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "🎯 Radial Hardness (U-Curve)",
     "🔬 Microstructure Profile",
     "📏 ASTM A255 Jominy Curve",
-    "📋 CQI-9 Audit Report",
+    "📋 Run Summary",
     "📚 Learn & Limits"
 ])
 
@@ -168,7 +182,7 @@ with tab2:
 
     if chem_mode == "Nominal":
         with st.spinner("Computing AISI Min/Max Chemistry Hardenability Band..."):
-            band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min)
+            band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min, agitation=agitation, T_fluid=T_fluid)
             fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Chemistry (AQ)", line=dict(color="rgba(148,163,184,0.5)")))
             fig_hrc.add_trace(go.Scatter(
                 x=band["min"]["r_mm"], y=band["min"]["HRC"], mode="lines", name="AISI Min Chemistry (AQ)",
@@ -224,19 +238,22 @@ with tab5:
         t_temper if apply_temper else 0.0,
         hrc_aq, hrc_final, risk_data, DI_inch
     )
-    st.text_area("Audit Package Preview", report_str, height=360)
+    st.text_area("Run summary (educational estimate)", report_str, height=360)
     st.download_button(
-        label="📥 Download Compliance Report (.txt)",
+        label="📥 Download Run Summary (.txt)",
         data=report_str,
-        file_name=f"QuenchIQ_Audit_{grade.replace(' ', '_')}.txt",
+        file_name=f"QuenchIQ_Run_{grade.replace(' ', '_')}.txt",
         mime="text/plain"
     )
 
 with tab6:
-    st.subheader("Metallurgical Physics & Industrial Scope")
-    st.markdown("""
-    * **Why 1D Radial Solver?** During quenching, the Biot number ($Bi = h L_c / k$) exceeds $0.1$, creating steep thermal gradients between the fast-cooling surface and slow-cooling core.
-    * **Boiling Regimes $h(T)$:** Quenching transitions from an insulating **Vapor Blanket** ($>600^\\circ\\text{C}$) to rapid **Nucleate Boiling** ($300\\text{–}600^\\circ\\text{C}$), and finally **Liquid Convection**.
-    * **Transformation Kinetics:** Diffusional phases (Ferrite, Pearlite, Bainite) are integrated via **JMAK + Scheil's Additivity**, while Martensite follows the **Koistinen-Marburger** relation.
-    * **Engineering Scope & Limits:** Validated within $\\pm 2.5\\text{ HRC}$ against ASTM A255 Jominy benchmarks for cylindrical low-alloy steel bars. Complex 3D geometries require full 3D FEA stress coupling.
-    """)
+    st.subheader("Physics, scope and limits")
+    st.markdown(
+        r"""
+* **1D radial solver.** Crank-Nicolson finite differences with temperature-dependent k(T), cp(T) and h(T). The numerical core temperature is checked against the analytic cylinder solution in the test-suite.
+* **Boiling regimes.** The h(T) tables approximate vapor-blanket, nucleate-boiling and convective stages. They are generic curves, not measured data for a specific quenchant.
+* **Kinetics.** Ferrite/pearlite and bainite use JMAK + Scheil additivity; martensite uses Koistinen-Marburger. Hardness uses Maynier-type phase-hardness equations with ASTM E140 HV-to-HRC conversion.
+* **Jominy / DI.** DI follows ASTM A255 multiplying factors. The curve shape is fitted to three benchmark grades (1045, 4140, 4340); the live error is shown at the top of the page.
+* **Known limits.** Plain-carbon and low-alloy steels only. No carburizing, no residual-stress or distortion solver, no measured CCT data. The crack-risk index is a heuristic, not a stress analysis. Complex shapes need 3D FEA and measured data.
+        """
+    )
