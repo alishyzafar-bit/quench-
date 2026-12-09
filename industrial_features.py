@@ -10,7 +10,7 @@ from metallurgy_solver_1d import (
 from jominy_calibration import calculate_ideal_diameter_DI, predict_jominy_curve
 
 
-def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C=500.0, time_hours=2.0):
+def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C=500.0, time_hours=1.0):
     if T_temper_C <= 100.0 or time_hours <= 0.0:
         return as_quenched_HRC.copy(), 0.0
 
@@ -24,7 +24,7 @@ def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C
     HJP = T_K * (C_hj + np.log10(max(time_hours, 0.05)))
 
     base_tempered_M = 65.0 * np.sqrt(C / 0.40) - 0.0038 * max(0.0, HJP - 9500.0)
-    alloy_retardation = (2.8 * Cr + 6.5 * Mo + 2.2 * Si) * (max(0.0, HJP - 11000.0) / 6000.0)
+    alloy_retardation = (2.8 * Cr + 6.5 * Mo + 2.2 * Si) * (max(0.0, HJP - 11000.0) / 3000.0)
 
     sec_peak = 0.0
     if 475.0 <= T_temper_C <= 575.0 and (Mo > 0.1 or Cr > 0.8):
@@ -82,21 +82,23 @@ def assess_quench_crack_risk(time_arr, T_history, phase_results, comp, medium="o
         "grossmann_H": grossmann_H,
         "surface_core_M_diff": float(phase_gradient * 100.0)
     }
+
+
 AISI_TOLERANCE_BANDS = {
     "AISI 4140": {
         "min": {'C': 0.38, 'Mn': 0.75, 'Si': 0.15, 'Cr': 0.80, 'Ni': 0.00, 'Mo': 0.15},
         "nom": {'C': 0.40, 'Mn': 0.85, 'Si': 0.25, 'Cr': 1.00, 'Ni': 0.15, 'Mo': 0.20},
-        "max": {'C': 0.43, 'Mn': 1.00, 'Si': 0.35, 'Cr': 1.10, 'Ni': 0.25, 'Mo': 0.25},
+        "max": {'C': 0.43, 'Mn': 1.00, 'Si': 0.35, 'Cr': 1.10, 'Ni': 0.25, 'Mo': 0.25}
     },
     "AISI 4340": {
         "min": {'C': 0.38, 'Mn': 0.60, 'Si': 0.15, 'Cr': 0.70, 'Ni': 1.65, 'Mo': 0.20},
         "nom": {'C': 0.40, 'Mn': 0.70, 'Si': 0.25, 'Cr': 0.80, 'Ni': 1.80, 'Mo': 0.25},
-        "max": {'C': 0.43, 'Mn': 0.80, 'Si': 0.35, 'Cr': 0.90, 'Ni': 2.00, 'Mo': 0.30},
+        "max": {'C': 0.43, 'Mn': 0.80, 'Si': 0.35, 'Cr': 0.90, 'Ni': 2.00, 'Mo': 0.30}
     },
     "AISI 1045": {
         "min": {'C': 0.43, 'Mn': 0.60, 'Si': 0.15, 'Cr': 0.00, 'Ni': 0.00, 'Mo': 0.00},
         "nom": {'C': 0.45, 'Mn': 0.75, 'Si': 0.22, 'Cr': 0.05, 'Ni': 0.05, 'Mo': 0.01},
-        "max": {'C': 0.50, 'Mn': 0.90, 'Si': 0.30, 'Cr': 0.15, 'Ni': 0.15, 'Mo': 0.05},
+        "max": {'C': 0.50, 'Mn': 0.90, 'Si': 0.30, 'Cr': 0.15, 'Ni': 0.15, 'Mo': 0.05}
     }
 }
 
@@ -115,7 +117,7 @@ def compute_chemistry_hardenability_band(grade_name, radius_m=0.025, medium="oil
         crit = calculate_critical_temps(comp, d_g)
         t_arr, r_arr, T_hist = solve_1d_thermal_engine(
             radius_m=radius_m, T_initial=T_aust_C, T_fluid=T_fluid, medium=medium,
-            agitation=agitation, Ms=crit["Ms"], total_time=total_time, dt=dt, n_nodes=21
+            agitation=agitation, Ms=crit["Ms"], total_time=total_time, dt=dt, n_nodes=31
         )
         phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=T_aust_C, soak_time_min=soak_min)
         hrc = predict_radial_hardness(t_arr, T_hist, phases, comp)
@@ -125,7 +127,8 @@ def compute_chemistry_hardenability_band(grade_name, radius_m=0.025, medium="oil
     return results
 
 
-def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, t_temp, hrc_aq, hrc_temp, risk_data, DI_in):
+def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, t_temp,
+                               hrc_aq, hrc_temp, risk_data, DI_in):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     mid_idx = len(hrc_aq) // 2
 
@@ -138,49 +141,25 @@ def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, 
         "========================================================================",
         "",
         "1. MATERIAL & GEOMETRY SPECIFICATION",
-        f"   - Alloy Grade          : {grade}",
-        f"   - Section Diameter     : {dia_mm:.1f} mm (Radius: {dia_mm/2.0:.1f} mm)",
-        f"   - Ideal Diameter (DI)  : {DI_in:.2f} inches (ASTM A255)",
+        f"   - Alloy Grade        : {grade}",
+        f"   - Section Diameter   : {dia_mm:.1f} mm (Radius: {dia_mm/2.0:.1f} mm)",
+        f"   - Ideal Diameter (DI): {DI_in:.2f} inches (ASTM A255)",
         "",
         "2. THERMAL CYCLE PARAMETERS",
-        f"   - Austenitizing Temp   : {T_aust:.1f} C | Soak Time: {soak_min:.0f} min",
-        f"   - Quench Medium        : {medium.upper()} (Grossmann H = {risk_data['grossmann_H']:.2f})",
-        f"   - Tempering Cycle      : {T_temp:.1f} C for {t_temp:.1f} hrs",
+        f"   - Austenitizing Temp : {T_aust:.1f} C | Soak Time: {soak_min:.0f} min",
+        f"   - Quench Medium      : {medium.upper()} (Grossmann H = {risk_data['grossmann_H']:.2f})",
+        f"   - Tempering Cycle    : {T_temp:.1f} C for {t_temp:.1f} hrs",
         "",
         "3. RADIAL HARDNESS PROFILE (AS-QUENCHED vs. TEMPERED)",
-        f"   - Surface Hardness     : {hrc_aq[-1]:.1f} HRC (AQ) --> {hrc_temp[-1]:.1f} HRC (Tempered)",
-        f"   - Mid-Radius Hardness  : {hrc_aq[mid_idx]:.1f} HRC (AQ) --> {hrc_temp[mid_idx]:.1f} HRC (Tempered)",
-        f"   - Core Hardness        : {hrc_aq[0]:.1f} HRC (AQ) --> {hrc_temp[0]:.1f} HRC (Tempered)",
+        f"   - Surface Hardness   : {hrc_aq[-1]:.1f} HRC (AQ) --> {hrc_temp[-1]:.1f} HRC (Tempered)",
+        f"   - Mid-Radius Hardness: {hrc_aq[mid_idx]:.1f} HRC (AQ) --> {hrc_temp[mid_idx]:.1f} HRC (Tempered)",
+        f"   - Core Hardness      : {hrc_aq[0]:.1f} HRC (AQ) --> {hrc_temp[0]:.1f} HRC (Tempered)",
         "",
         "4. DISTORTION & QUENCH CRACK SUSCEPTIBILITY AUDIT",
-        f"   - Max Thermal Gradient : {risk_data['max_delta_T_C']:.1f} C (at t = {risk_data['time_max_dT_s']:.2f} s)",
-        f"   - Crack Risk Index     : {risk_data['crack_risk_score']:.1f} / 100",
-        f"   - Audit Assessment     : {risk_data['risk_level']}",
+        f"   - Max Thermal Gradient: {risk_data['max_delta_T_C']:.1f} C (at t = {risk_data['time_max_dT_s']:.1f} s)",
+        f"   - Crack Risk Index    : {risk_data['crack_risk_score']:.1f} / 100",
+        f"   - Audit Assessment    : {risk_data['risk_level']}",
         "========================================================================"
     ]
     return "\n".join(lines)
 
-
-if __name__ == "__main__":
-    grade = "AISI 4140"
-    comp = AISI_TOLERANCE_BANDS[grade]["nom"]
-    dia_mm = 50.0
-    radius_m = (dia_mm / 2.0) / 1000.0
-
-    d_g, g_num = calculate_pags(850.0, 30.0)
-    crit = calculate_critical_temps(comp, d_g)
-    DI_in, _ = calculate_ideal_diameter_DI(comp, g_num)
-
-    t_arr, r_arr, T_hist = solve_1d_thermal_engine(
-        radius_m=radius_m, T_initial=850.0, medium="oil", Ms=crit["Ms"], total_time=325.0, dt=0.0542, n_nodes=21
-    )
-    phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=850.0, soak_time_min=30.0)
-    hrc_aq = predict_radial_hardness(t_arr, T_hist, phases, comp)
-
-    hrc_temp, hjp = calculate_tempered_hardness(hrc_aq, phases, comp, T_temper_C=520.0, time_hours=2.0)
-    risk = assess_quench_crack_risk(t_arr, T_hist, phases, comp, medium="oil", agitation=1.0)
-
-    audit_txt = generate_compliance_report(
-        grade, dia_mm, "oil", 850.0, 30.0, 520.0, 2.0, hrc_aq, hrc_temp, risk, DI_in
-    )
-    print(audit_txt)
