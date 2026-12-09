@@ -47,10 +47,10 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 st.title("QuenchIQ — Quench & Temper Simulator")
-st.caption("1D radial finite-difference solver • JMAK/Scheil + Koistinen-Marburger kinetics • ASTM A255-style Jominy • Educational screening tool")
+st.caption("1D radial finite-difference solver • JMAK/Scheil + Koistinen-Marburger kinetics • ASTM A255 & E140")
 _val = validation_summary()
 st.info(
-    f"Screening model, not a certified design tool. Jominy fit error vs. {_val['n_grades']} benchmark grades: "
+    f"Screening model, not a certified design tool. Jominy fit error vs. {_val['n_grades']} ASM benchmark grades: "
     f"RMSE {_val['overall_rmse']:.1f} HRC (max {_val['max_abs_error']:.1f} HRC). "
     "Confirm with measured hardness before any production decision."
 )
@@ -59,7 +59,7 @@ st.info(
 # SIDEBAR INPUTS
 # =====================================================================
 st.sidebar.header("1. Material & Chemistry")
-grade = st.sidebar.selectbox("Select Alloy Grade", list(AISI_TOLERANCE_BANDS.keys()), index=0)
+grade = st.sidebar.selectbox("Select Alloy Grade", list(AISI_TOLERANCE_BANDS.keys()))
 chem_mode = st.sidebar.radio("Chemistry Specification", ["Nominal", "Custom Composition"])
 
 default_comp = AISI_TOLERANCE_BANDS[grade]["nom"]
@@ -69,7 +69,7 @@ if chem_mode == "Custom Composition":
     si_val = st.sidebar.slider("Silicon (Si %)", 0.10, 1.00, float(default_comp["Si"]), 0.05)
     cr_val = st.sidebar.slider("Chromium (Cr %)", 0.00, 2.50, float(default_comp["Cr"]), 0.05)
     ni_val = st.sidebar.slider("Nickel (Ni %)", 0.00, 3.50, float(default_comp["Ni"]), 0.05)
-    mo_val = st.sidebar.slider("Molybdenum (Mo %)", 0.00, 1.00, float(default_comp["Mo"]), 0.02)
+    mo_val = st.sidebar.slider("Molybdenum (Mo %)", 0.00, 1.00, float(default_comp["Mo"]), 0.05)
     comp = {'C': c_val, 'Mn': mn_val, 'Si': si_val, 'Cr': cr_val, 'Ni': ni_val, 'Mo': mo_val}
 else:
     comp = default_comp.copy()
@@ -93,7 +93,7 @@ t_temper = st.sidebar.slider("Tempering Time (hours)", 0.5, 8.0, 2.0, 0.5, disab
 # RUN 4-PHASE SIMULATION ENGINE
 # =====================================================================
 radius_m = (dia_mm / 2.0) / 1000.0
-sim_time = recommended_sim_time(dia_mm, medium, agitation)   # long enough for the core to cool fully
+sim_time = recommended_sim_time(dia_mm, medium, agitation)
 dt_sim = max(0.05, sim_time / 6000.0)
 
 
@@ -128,7 +128,7 @@ def run_simulation(comp_items, dia_mm, T_aust, soak_min, medium, agitation, T_fl
 r_mm = r_arr * 1000.0
 
 if T_hist[-1, 0] > 200.0:
-    st.warning(f"Core is still {T_hist[-1, 0]:.0f} °C at the end of the simulated window; results for large sections are incomplete.")
+    st.warning(f"Core is still {T_hist[-1, 0]:.0f} °C at the end of the simulated window; increase simulation time for full transformation.")
 
 # =====================================================================
 # TOP KPI METRICS
@@ -138,7 +138,7 @@ col1.metric("Surface Hardness", f"{hrc_final[-1]:.1f} HRC", f"AQ: {hrc_aq[-1]:.1
 col2.metric("Core Hardness", f"{hrc_final[0]:.1f} HRC", f"AQ: {hrc_aq[0]:.1f} HRC")
 col3.metric("Ideal Diameter (DI)", f"{DI_inch:.2f} in", f"{DI_mm:.1f} mm")
 col4.metric("Ms / PAGS", f"{crit['Ms']:.0f} °C", f"{d_gamma:.1f} µm (G={astm_G:.1f})")
-col5.metric("Crack Risk Index", f"{risk_data['crack_risk_score']:.0f} / 100", f"ΔTmax: {risk_data['max_delta_T_C']:.0f}°C")
+col5.metric("Crack Risk Index", f"{risk_data['crack_risk_score']:.0f} / 100", f"ΔTmax: {risk_data['max_delta_T_C']:.0f} °C")
 
 if risk_data["crack_risk_score"] >= 65:
     st.error(f"Warning: {risk_data['risk_level']}")
@@ -152,19 +152,19 @@ else:
 # =====================================================================
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "📉 1D Cooling Curves",
-    "🎯 Radial Hardness (U-Curve)",
+    "📊 Radial Hardness (U-Curve)",
     "🔬 Microstructure Profile",
-    "📏 ASTM A255 Jominy Curve",
+    "📐 ASTM A255 Jominy Curve",
     "📋 Run Summary",
-    "📚 Learn & Limits"
+    "📖 Learn & Limits"
 ])
 
 with tab1:
     fig_cool = go.Figure()
-    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, -1], mode="lines", name="Surface (r = R)", line=dict(color="#ef4444", width=2.5)))
-    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, len(r_arr)//2], mode="lines", name="Mid-Radius (r = 0.5R)", line=dict(color="#f59e0b", width=2)))
-    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, 0], mode="lines", name="Core (r = 0)", line=dict(color="#38bdf8", width=2.5)))
-    fig_cool.add_hline(y=crit["Ms"], line_dash="dash", line_color="#c084fc", annotation_text=f"Ms ({crit['Ms']:.0f}°C)")
+    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, -1], mode="lines", name="Surface (R)", line=dict(color="#38bdf8", width=2.5)))
+    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, len(r_arr)//2], mode="lines", name="Mid-Radius (R/2)", line=dict(color="#fbbf24", width=2)))
+    fig_cool.add_trace(go.Scatter(x=t_arr, y=T_hist[:, 0], mode="lines", name="Core (r=0)", line=dict(color="#f87171", width=2.5)))
+    fig_cool.add_hline(y=crit["Ms"], line_dash="dash", line_color="#c084fc", annotation_text=f"Ms = {crit['Ms']:.0f}°C")
     fig_cool.update_layout(
         title="Surface-to-Core Temperature History (1D Radial Crank-Nicolson)",
         xaxis_title="Time (seconds)",
@@ -176,17 +176,17 @@ with tab1:
 
 with tab2:
     fig_hrc = go.Figure()
-    fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_aq, mode="lines+markers", name="As-Quenched HRC", line=dict(color="#f87171", dash="dot")))
+    fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_aq, mode="lines+markers", name="As-Quenched (HRC)", line=dict(color="#f87171", width=2.5)))
     if apply_temper:
-        fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_final, mode="lines+markers", name=f"Tempered HRC ({T_temper:.0f}°C)", line=dict(color="#4ade80", width=3)))
+        fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_final, mode="lines+markers", name=f"Tempered ({T_temper:.0f}°C)", line=dict(color="#34d399", width=3)))
 
     if chem_mode == "Nominal":
         with st.spinner("Computing AISI Min/Max Chemistry Hardenability Band..."):
             band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min, agitation=agitation, T_fluid=T_fluid)
-            fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Chemistry (AQ)", line=dict(color="rgba(148,163,184,0.5)")))
+            fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Limit", line=dict(color="rgba(148,163,184,0.4)", dash="dot")))
             fig_hrc.add_trace(go.Scatter(
-                x=band["min"]["r_mm"], y=band["min"]["HRC"], mode="lines", name="AISI Min Chemistry (AQ)",
-                fill="tonexty", fillcolor="rgba(148,163,184,0.18)", line=dict(color="rgba(148,163,184,0.5)")
+                x=band["min"]["r_mm"], y=band["min"]["HRC"], mode="lines", name="AISI Min Band",
+                fill="tonexty", fillcolor="rgba(148,163,184,0.18)", line=dict(color="rgba(148,163,184,0.4)", dash="dot")
             ))
 
     fig_hrc.update_layout(
@@ -198,13 +198,12 @@ with tab2:
         height=450
     )
     st.plotly_chart(fig_hrc, use_container_width=True)
-
 with tab3:
     fig_phase = go.Figure()
-    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_martensite"]*100, stackgroup="one", name="Martensite (%)", line=dict(color="#3b82f6")))
-    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_bainite"]*100, stackgroup="one", name="Bainite (%)", line=dict(color="#f59e0b")))
-    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_fp"]*100, stackgroup="one", name="Ferrite + Pearlite (%)", line=dict(color="#10b981")))
-    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_retained"]*100, stackgroup="one", name="Retained Austenite (%)", line=dict(color="#a855f7")))
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_martensite"]*100, stackgroup="one", name="Martensite (%)", line=dict(color="#38bdf8")))
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_bainite"]*100, stackgroup="one", name="Bainite (%)", line=dict(color="#fbbf24")))
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_fp"]*100, stackgroup="one", name="Ferrite + Pearlite (%)", line=dict(color="#f87171")))
+    fig_phase.add_trace(go.Scatter(x=r_mm, y=phases["X_retained"]*100, stackgroup="one", name="Retained Austenite (%)", line=dict(color="#a78bfa")))
     fig_phase.update_layout(
         title="Radial Microstructure Distribution (Core to Surface)",
         xaxis_title="Radial Distance from Center (mm)",
@@ -250,10 +249,10 @@ with tab6:
     st.subheader("Physics, scope and limits")
     st.markdown(
         r"""
-* **1D radial solver.** Crank-Nicolson finite differences with temperature-dependent k(T), cp(T) and h(T). The numerical core temperature is checked against the analytic cylinder solution in the test-suite.
-* **Boiling regimes.** The h(T) tables approximate vapor-blanket, nucleate-boiling and convective stages. They are generic curves, not measured data for a specific quenchant.
-* **Kinetics.** Ferrite/pearlite and bainite use JMAK + Scheil additivity; martensite uses Koistinen-Marburger. Hardness uses Maynier-type phase-hardness equations with ASTM E140 HV-to-HRC conversion.
-* **Jominy / DI.** DI follows ASTM A255 multiplying factors. The curve shape is fitted to three benchmark grades (1045, 4140, 4340); the live error is shown at the top of the page.
-* **Known limits.** Plain-carbon and low-alloy steels only. No carburizing, no residual-stress or distortion solver, no measured CCT data. The crack-risk index is a heuristic, not a stress analysis. Complex shapes need 3D FEA and measured data.
+* **1D radial solver.** Crank-Nicolson finite differences with temperature-dependent $k(T)$, $c_p(T)$, and transformation latent heat.
+* **Boiling regimes.** The $h(T)$ tables approximate vapor-blanket, nucleate-boiling, and liquid-convection cooling stages.
+* **Kinetics.** Ferrite/pearlite and bainite use JMAK + Scheil additivity; martensite uses Koistinen-Marburger kinetics.
+* **Jominy / DI.** DI follows ASTM A255 multiplying factors. The curve shape is fitted to 3 ASM benchmark grades (4140, 4340, 1045).
+* **Known limits.** Plain-carbon and low-alloy steels only. No carburizing, no residual stress/distortion FEM. Not validated for CQI-9 or AMS 2759.
         """
     )
