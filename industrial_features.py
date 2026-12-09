@@ -1,16 +1,15 @@
 import numpy as np
 from datetime import datetime
-from thermal_solver_1d import solve_1d_thermal_engine, recommended_sim_time
+from thermal_solver_1d import recommended_sim_time
 from metallurgy_solver_1d import (
-    calculate_pags,
-    calculate_critical_temps,
-    simulate_phase_transformations,
+    run_coupled_quench_simulation,
     predict_radial_hardness,
 )
-from jominy_calibration import calculate_ideal_diameter_DI, predict_jominy_curve
-
+from jominy_calibration import calculate_ideal_diameter_DI
+from hardness_utils import hrc_to_hv, hv_to_hrc
 
 def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C=500.0, time_hours=1.0):
+    """Estimate tempered hardness by mixing constituent Vickers hardness (HV) before converting to HRC."""
     if T_temper_C <= 100.0 or time_hours <= 0.0:
         return as_quenched_HRC.copy(), 0.0
 
@@ -30,7 +29,8 @@ def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C
     if 475.0 <= T_temper_C <= 575.0 and (Mo > 0.1 or Cr > 0.8):
         sec_peak = 2.5 * Mo + 0.8 * Cr
 
-    hrc_tempered_M = np.clip(base_tempered_M + alloy_retardation + sec_peak, 22.0, 65.0)
+    hrc_tempered_M = float(np.clip(base_tempered_M + alloy_retardation + sec_peak, 22.0, 65.0))
+    hv_tempered_M = hrc_to_hv(hrc_tempered_M)
 
     n_nodes = len(as_quenched_HRC)
     tempered_HRC = np.zeros(n_nodes)
@@ -38,17 +38,17 @@ def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C
     for i in range(n_nodes):
         x_m = phase_results["X_martensite"][i]
         x_other = 1.0 - x_m
-        hrc_m_eff = min(as_quenched_HRC[i], hrc_tempered_M)
-        hrc_other_eff = as_quenched_HRC[i] * (1.0 - 0.12 * max(0.0, (T_temper_C - 200.0) / 450.0))
-        tempered_HRC[i] = x_m * hrc_m_eff + x_other * hrc_other_eff
+        hv_aq = hrc_to_hv(as_quenched_HRC[i])
+        hv_m_eff = min(hv_aq, hv_tempered_M)
+        hv_other_eff = hv_aq * (1.0 - 0.12 * max(0.0, (T_temper_C - 200.0) / 450.0))
+        hv_mixed = x_m * hv_m_eff + x_other * hv_other_eff
+        tempered_HRC[i] = hv_to_hrc(hv_mixed)
 
     return tempered_HRC, float(HJP)
 
-
-def assess_quench_crack_risk(time_arr, T_history, phase_results, comp, medium="oil", agitation=1.0):
+def assess_quench_cracking_flag(time_arr, T_history, phase_results, comp, dia_mm, medium="oil", agitation=1.0):
+    """Qualitative quench-cracking flag based on known failure-mode combinations (not a stress FEM)."""
     C = comp.get('C', 0.40)
-    Ms = phase_results["critical_temps"]["Ms"]
-
     base_H = {"oil": 0.35, "polymer": 0.65, "water": 1.20}.get(medium.lower(), 0.35)
     grossmann_H = base_H * (0.7 + 0.3 * agitation)
 
@@ -56,33 +56,32 @@ def assess_quench_crack_risk(time_arr, T_history, phase_results, comp, medium="o
     max_delta_T = float(np.max(delta_T_curve))
     time_of_max_dT = float(time_arr[np.argmax(delta_T_curve)])
 
-    surf_M = phase_results["X_martensite"][-1]
-    core_M = phase_results["X_martensite"][0]
-    phase_gradient = abs(surf_M - core_M)
+    severe_quench = medium.lower() == "water" or (medium.lower() == "polymer" and agitation > 1.3)
+    high_carbon_alloy = C >= 0.38 and (comp.get('Cr', 0.0) + comp.get('Ni', 0.0) + comp.get('Mo', 0.0)) >= 0.8
 
-    carbon_risk = np.clip((C - 0.25) * 90.0, 0.0, 35.0)
-    thermal_risk = np.clip((max_delta_T - 150.0) / 10.0, 0.0, 35.0)
-    ms_risk = np.clip((350.0 - Ms) * 0.12, 0.0, 20.0)
-    gradient_risk = phase_gradient * 10.0
-
-    total_risk_score = float(np.clip(carbon_risk + thermal_risk + ms_risk + gradient_risk, 0.0, 100.0))
-
-    if total_risk_score < 35.0:
-        risk_level = "LOW (Safe Process Window)"
-    elif total_risk_score < 65.0:
-        risk_level = "MODERATE (Monitor Agitation / Consider Martempering)"
+    if severe_quench and high_carbon_alloy and dia_mm >= 40.0:
+        is_flagged = True
+        message = (
+            f"Cracking hazard flag: {medium.lower()} quench + high carbon/alloy ({C:.2f}% C) + "
+            f"{dia_mm:.0f} mm section is a known quench-cracking failure mode. (Qualitative rule, not a stress calculation.)"
+        )
+    elif severe_quench and C >= 0.42:
+        is_flagged = True
+        message = (
+            f"Cracking hazard flag: severe {medium.lower()} quench on {C:.2f}% C steel carries elevated distortion/cracking risk. "
+            "(Qualitative rule, not a stress calculation.)"
+        )
     else:
-        risk_level = "HIGH (Severe Distortion / Quench Cracking Hazard)"
+        is_flagged = False
+        message = "No high-severity quench-cracking combination detected (qualitative screening check only; not a stress model)."
 
     return {
-        "crack_risk_score": total_risk_score,
-        "risk_level": risk_level,
+        "is_flagged": is_flagged,
+        "message": message,
         "max_delta_T_C": max_delta_T,
         "time_max_dT_s": time_of_max_dT,
         "grossmann_H": grossmann_H,
-        "surface_core_M_diff": float(phase_gradient * 100.0)
     }
-
 
 AISI_TOLERANCE_BANDS = {
     "AISI 4140": {
@@ -102,10 +101,9 @@ AISI_TOLERANCE_BANDS = {
     }
 }
 
-
 def compute_chemistry_hardenability_band(grade_name, radius_m=0.025, medium="oil", T_aust_C=850.0,
                                          soak_min=30.0, agitation=1.0, T_fluid=30.0):
-    """Run the full model at the AISI min / nominal / max chemistry limits."""
+    """Run the coupled model at the AISI min / nominal / max chemistry limits."""
     band_comps = AISI_TOLERANCE_BANDS[grade_name]
     results = {}
     total_time = recommended_sim_time(radius_m * 2000.0, medium, agitation)
@@ -113,28 +111,25 @@ def compute_chemistry_hardenability_band(grade_name, radius_m=0.025, medium="oil
 
     for bound in ["min", "nom", "max"]:
         comp = band_comps[bound]
-        d_g, g_num = calculate_pags(T_aust_C, soak_min)
-        crit = calculate_critical_temps(comp, d_g)
-        t_arr, r_arr, T_hist = solve_1d_thermal_engine(
-            radius_m=radius_m, T_initial=T_aust_C, T_fluid=T_fluid, medium=medium,
-            agitation=agitation, Ms=crit["Ms"], total_time=total_time, dt=dt, n_nodes=31
+        _, g_num, crit, t_arr, r_arr, T_hist, phases = run_coupled_quench_simulation(
+            radius_m=radius_m, T_aust_C=T_aust_C, soak_time_min=soak_min,
+            T_fluid=T_fluid, medium=medium, agitation=agitation,
+            comp=comp, total_time=total_time, dt=dt, n_nodes=31
         )
-        phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=T_aust_C, soak_time_min=soak_min)
         hrc = predict_radial_hardness(t_arr, T_hist, phases, comp)
         DI_in, _ = calculate_ideal_diameter_DI(comp, g_num)
         results[bound] = {"r_mm": r_arr * 1000.0, "HRC": hrc, "DI_inch": DI_in, "Ms": crit["Ms"]}
 
     return results
 
-
 def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, t_temp,
-                               hrc_aq, hrc_temp, risk_data, DI_in):
+                               hrc_aq, hrc_temp, flag_data, DI_in):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     mid_idx = len(hrc_aq) // 2
 
     lines = [
         "========================================================================",
-        "QUENCHIQ SIMULATION SUMMARY (EDUCATIONAL ESTIMATE)",
+        "QUENCHIQ SIMULATION SUMMARY (EDUCATIONAL SCREENING ESTIMATE)",
         "NOT a certified record. Not validated for CQI-9 / AMS 2759 compliance.",
         "Verify with measured hardness (ASTM E18) before any production decision.",
         f"Generated Timestamp: {timestamp}",
@@ -147,7 +142,7 @@ def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, 
         "",
         "2. THERMAL CYCLE PARAMETERS",
         f"   - Austenitizing Temp : {T_aust:.1f} C | Soak Time: {soak_min:.0f} min",
-        f"   - Quench Medium      : {medium.upper()} (Grossmann H = {risk_data['grossmann_H']:.2f})",
+        f"   - Quench Medium      : {medium.upper()} (Grossmann H = {flag_data['grossmann_H']:.2f})",
         f"   - Tempering Cycle    : {T_temp:.1f} C for {t_temp:.1f} hrs",
         "",
         "3. RADIAL HARDNESS PROFILE (AS-QUENCHED vs. TEMPERED)",
@@ -155,11 +150,9 @@ def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, 
         f"   - Mid-Radius Hardness: {hrc_aq[mid_idx]:.1f} HRC (AQ) --> {hrc_temp[mid_idx]:.1f} HRC (Tempered)",
         f"   - Core Hardness      : {hrc_aq[0]:.1f} HRC (AQ) --> {hrc_temp[0]:.1f} HRC (Tempered)",
         "",
-        "4. DISTORTION & QUENCH CRACK SUSCEPTIBILITY AUDIT",
-        f"   - Max Thermal Gradient: {risk_data['max_delta_T_C']:.1f} C (at t = {risk_data['time_max_dT_s']:.1f} s)",
-        f"   - Crack Risk Index    : {risk_data['crack_risk_score']:.1f} / 100",
-        f"   - Audit Assessment    : {risk_data['risk_level']}",
+        "4. THERMAL GRADIENT & QUALITATIVE SCREENING NOTE",
+        f"   - Max Thermal Gradient: {flag_data['max_delta_T_C']:.1f} C (at t = {flag_data['time_max_dT_s']:.1f} s)",
+        f"   - Screening Note      : {flag_data['message']}",
         "========================================================================"
     ]
     return "\n".join(lines)
-
