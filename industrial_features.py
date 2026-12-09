@@ -8,6 +8,91 @@ from metallurgy_solver_1d import (
 from jominy_calibration import calculate_ideal_diameter_DI
 from hardness_utils import hrc_to_hv, hv_to_hrc
 
+# =====================================================================
+# INDUSTRIAL RECIPE PRESETS (Tier 3)
+# =====================================================================
+INDUSTRIAL_PRESETS = {
+    "Custom (Use Sliders Below)": None,
+    "Automotive Gear (AISI 4140 | 50 mm | Oil | Temper 540°C)": {
+        "grade": "AISI 4140",
+        "dia_mm": 50.0,
+        "T_aust": 850.0,
+        "soak_min": 30.0,
+        "medium": "oil",
+        "agitation": 1.2,
+        "T_fluid": 50.0,
+        "apply_temper": True,
+        "T_temper": 540.0,
+        "t_temper": 2.0,
+    },
+    "Heavy Aerospace Shaft (AISI 4340 | 100 mm | Oil | Temper 500°C)": {
+        "grade": "AISI 4340",
+        "dia_mm": 100.0,
+        "T_aust": 845.0,
+        "soak_min": 45.0,
+        "medium": "oil",
+        "agitation": 1.1,
+        "T_fluid": 40.0,
+        "apply_temper": True,
+        "T_temper": 500.0,
+        "t_temper": 2.0,
+    },
+    "High-Wear Axle (AISI 1045 | 40 mm | Water | Temper 200°C)": {
+        "grade": "AISI 1045",
+        "dia_mm": 40.0,
+        "T_aust": 845.0,
+        "soak_min": 25.0,
+        "medium": "water",
+        "agitation": 1.3,
+        "T_fluid": 25.0,
+        "apply_temper": True,
+        "T_temper": 200.0,
+        "t_temper": 1.0,
+    },
+    "Quench-Crack Hazard Demo (AISI 4340 | 60 mm | Cold Water | As-Quenched)": {
+        "grade": "AISI 4340",
+        "dia_mm": 60.0,
+        "T_aust": 860.0,
+        "soak_min": 30.0,
+        "medium": "water",
+        "agitation": 1.5,
+        "T_fluid": 20.0,
+        "apply_temper": False,
+        "T_temper": 520.0,
+        "t_temper": 2.0,
+    },
+}
+
+AISI_TOLERANCE_BANDS = {
+    "AISI 4140": {
+        "min": {'C': 0.38, 'Mn': 0.75, 'Si': 0.15, 'Cr': 0.80, 'Ni': 0.00, 'Mo': 0.15},
+        "nom": {'C': 0.40, 'Mn': 0.85, 'Si': 0.25, 'Cr': 1.00, 'Ni': 0.15, 'Mo': 0.20},
+        "max": {'C': 0.43, 'Mn': 1.00, 'Si': 0.35, 'Cr': 1.10, 'Ni': 0.25, 'Mo': 0.25}
+    },
+    "AISI 4340": {
+        "min": {'C': 0.38, 'Mn': 0.60, 'Si': 0.15, 'Cr': 0.70, 'Ni': 1.65, 'Mo': 0.20},
+        "nom": {'C': 0.40, 'Mn': 0.70, 'Si': 0.25, 'Cr': 0.80, 'Ni': 1.80, 'Mo': 0.25},
+        "max": {'C': 0.43, 'Mn': 0.80, 'Si': 0.35, 'Cr': 0.90, 'Ni': 2.00, 'Mo': 0.30}
+    },
+    "AISI 1045": {
+        "min": {'C': 0.43, 'Mn': 0.60, 'Si': 0.15, 'Cr': 0.00, 'Ni': 0.00, 'Mo': 0.00},
+        "nom": {'C': 0.45, 'Mn': 0.75, 'Si': 0.22, 'Cr': 0.05, 'Ni': 0.05, 'Mo': 0.01},
+        "max": {'C': 0.50, 'Mn': 0.90, 'Si': 0.30, 'Cr': 0.15, 'Ni': 0.15, 'Mo': 0.05}
+    }
+}
+
+def check_calibration_envelope(comp, dia_mm):
+    """Check whether composition and diameter fall within the calibrated screening envelope."""
+    warnings = []
+    C = comp.get('C', 0.40)
+    if C < 0.30 or C > 0.55:
+        warnings.append(f"Carbon ({C:.2f} wt%) is outside the calibrated medium-carbon range (0.35–0.50 wt%).")
+    if comp.get('Cr', 0.0) > 1.30 or comp.get('Ni', 0.0) > 2.20 or comp.get('Mo', 0.0) > 0.35:
+        warnings.append("Alloying content exceeds the 1045/4140/4340 calibration envelope; extrapolation error may be high.")
+    if dia_mm < 15.0 or dia_mm > 125.0:
+        warnings.append(f"Section diameter ({dia_mm:.0f} mm) is outside the primary 15–125 mm validation range.")
+    return warnings
+
 def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C=500.0, time_hours=1.0):
     """Estimate tempered hardness by mixing constituent Vickers hardness (HV) before converting to HRC."""
     if T_temper_C <= 100.0 or time_hours <= 0.0:
@@ -82,77 +167,3 @@ def assess_quench_cracking_flag(time_arr, T_history, phase_results, comp, dia_mm
         "time_max_dT_s": time_of_max_dT,
         "grossmann_H": grossmann_H,
     }
-
-AISI_TOLERANCE_BANDS = {
-    "AISI 4140": {
-        "min": {'C': 0.38, 'Mn': 0.75, 'Si': 0.15, 'Cr': 0.80, 'Ni': 0.00, 'Mo': 0.15},
-        "nom": {'C': 0.40, 'Mn': 0.85, 'Si': 0.25, 'Cr': 1.00, 'Ni': 0.15, 'Mo': 0.20},
-        "max": {'C': 0.43, 'Mn': 1.00, 'Si': 0.35, 'Cr': 1.10, 'Ni': 0.25, 'Mo': 0.25}
-    },
-    "AISI 4340": {
-        "min": {'C': 0.38, 'Mn': 0.60, 'Si': 0.15, 'Cr': 0.70, 'Ni': 1.65, 'Mo': 0.20},
-        "nom": {'C': 0.40, 'Mn': 0.70, 'Si': 0.25, 'Cr': 0.80, 'Ni': 1.80, 'Mo': 0.25},
-        "max": {'C': 0.43, 'Mn': 0.80, 'Si': 0.35, 'Cr': 0.90, 'Ni': 2.00, 'Mo': 0.30}
-    },
-    "AISI 1045": {
-        "min": {'C': 0.43, 'Mn': 0.60, 'Si': 0.15, 'Cr': 0.00, 'Ni': 0.00, 'Mo': 0.00},
-        "nom": {'C': 0.45, 'Mn': 0.75, 'Si': 0.22, 'Cr': 0.05, 'Ni': 0.05, 'Mo': 0.01},
-        "max": {'C': 0.50, 'Mn': 0.90, 'Si': 0.30, 'Cr': 0.15, 'Ni': 0.15, 'Mo': 0.05}
-    }
-}
-
-def compute_chemistry_hardenability_band(grade_name, radius_m=0.025, medium="oil", T_aust_C=850.0,
-                                         soak_min=30.0, agitation=1.0, T_fluid=30.0):
-    """Run the coupled model at the AISI min / nominal / max chemistry limits."""
-    band_comps = AISI_TOLERANCE_BANDS[grade_name]
-    results = {}
-    total_time = recommended_sim_time(radius_m * 2000.0, medium, agitation)
-    dt = max(0.05, total_time / 6000.0)
-
-    for bound in ["min", "nom", "max"]:
-        comp = band_comps[bound]
-        _, g_num, crit, t_arr, r_arr, T_hist, phases = run_coupled_quench_simulation(
-            radius_m=radius_m, T_aust_C=T_aust_C, soak_time_min=soak_min,
-            T_fluid=T_fluid, medium=medium, agitation=agitation,
-            comp=comp, total_time=total_time, dt=dt, n_nodes=31
-        )
-        hrc = predict_radial_hardness(t_arr, T_hist, phases, comp)
-        DI_in, _ = calculate_ideal_diameter_DI(comp, g_num)
-        results[bound] = {"r_mm": r_arr * 1000.0, "HRC": hrc, "DI_inch": DI_in, "Ms": crit["Ms"]}
-
-    return results
-
-def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, t_temp,
-                               hrc_aq, hrc_temp, flag_data, DI_in):
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    mid_idx = len(hrc_aq) // 2
-
-    lines = [
-        "========================================================================",
-        "QUENCHIQ SIMULATION SUMMARY (EDUCATIONAL SCREENING ESTIMATE)",
-        "NOT a certified record. Not validated for CQI-9 / AMS 2759 compliance.",
-        "Verify with measured hardness (ASTM E18) before any production decision.",
-        f"Generated Timestamp: {timestamp}",
-        "========================================================================",
-        "",
-        "1. MATERIAL & GEOMETRY SPECIFICATION",
-        f"   - Alloy Grade        : {grade}",
-        f"   - Section Diameter   : {dia_mm:.1f} mm (Radius: {dia_mm/2.0:.1f} mm)",
-        f"   - Ideal Diameter (DI): {DI_in:.2f} inches (ASTM A255)",
-        "",
-        "2. THERMAL CYCLE PARAMETERS",
-        f"   - Austenitizing Temp : {T_aust:.1f} C | Soak Time: {soak_min:.0f} min",
-        f"   - Quench Medium      : {medium.upper()} (Grossmann H = {flag_data['grossmann_H']:.2f})",
-        f"   - Tempering Cycle    : {T_temp:.1f} C for {t_temp:.1f} hrs",
-        "",
-        "3. RADIAL HARDNESS PROFILE (AS-QUENCHED vs. TEMPERED)",
-        f"   - Surface Hardness   : {hrc_aq[-1]:.1f} HRC (AQ) --> {hrc_temp[-1]:.1f} HRC (Tempered)",
-        f"   - Mid-Radius Hardness: {hrc_aq[mid_idx]:.1f} HRC (AQ) --> {hrc_temp[mid_idx]:.1f} HRC (Tempered)",
-        f"   - Core Hardness      : {hrc_aq[0]:.1f} HRC (AQ) --> {hrc_temp[0]:.1f} HRC (Tempered)",
-        "",
-        "4. THERMAL GRADIENT & QUALITATIVE SCREENING NOTE",
-        f"   - Max Thermal Gradient: {flag_data['max_delta_T_C']:.1f} C (at t = {flag_data['time_max_dT_s']:.1f} s)",
-        f"   - Screening Note      : {flag_data['message']}",
-        "========================================================================"
-    ]
-    return "\n".join(lines)
