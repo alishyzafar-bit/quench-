@@ -167,3 +167,103 @@ def assess_quench_cracking_flag(time_arr, T_history, phase_results, comp, dia_mm
         "time_max_dT_s": time_of_max_dT,
         "grossmann_H": grossmann_H,
     }
+def compute_uncertainty_band(
+    grade_name, base_comp, chem_mode, radius_m=0.025, medium="oil", T_aust_C=850.0,
+    soak_min=30.0, agitation=1.0, T_fluid=30.0, apply_temper=True, T_temper=520.0, t_temper=2.0, n_samples=36
+):
+    """Monte Carlo uncertainty propagation over chemistry tolerance & +/-25% quench heat-transfer variation."""
+    rng = np.random.default_rng(42)
+    total_time = recommended_sim_time(radius_m * 2000.0, medium, agitation)
+    dt = max(0.08, total_time / 2500.0)
+
+    band_limits = AISI_TOLERANCE_BANDS.get(grade_name)
+    samples_aq = []
+    samples_final = []
+    r_mm_out = None
+
+    for _ in range(n_samples):
+        if chem_mode == "Nominal" and band_limits is not None:
+            comp_i = {
+                el: float(rng.uniform(band_limits["min"][el], band_limits["max"][el]))
+                for el in base_comp
+            }
+        else:
+            comp_i = {}
+            for el, val in base_comp.items():
+                tol = 0.015 if el == "C" else max(0.02, 0.05 * val)
+                comp_i[el] = float(np.clip(rng.normal(val, tol * 0.6), 0.0, 4.0))
+
+        agit_i = float(np.clip(agitation * rng.uniform(0.75, 1.25), 0.35, 2.5))
+
+        _, _, _, t_arr, r_arr, T_hist, phases = run_coupled_quench_simulation(
+            radius_m=radius_m, T_aust_C=T_aust_C, soak_time_min=soak_min,
+            T_fluid=T_fluid, medium=medium, agitation=agit_i,
+            comp=comp_i, total_time=total_time, dt=dt, n_nodes=31
+        )
+        r_mm_out = r_arr * 1000.0
+        hrc_aq_i = predict_radial_hardness(t_arr, T_hist, phases, comp_i)
+        samples_aq.append(hrc_aq_i)
+
+        if apply_temper:
+            hrc_fin_i, _ = calculate_tempered_hardness(hrc_aq_i, phases, comp_i, T_temper_C=T_temper, time_hours=t_temper)
+            samples_final.append(hrc_fin_i)
+        else:
+            samples_final.append(hrc_aq_i)
+
+    arr_aq = np.vstack(samples_aq)
+    arr_fin = np.vstack(samples_final)
+
+    return {
+        "r_mm": r_mm_out,
+        "aq_p10": np.percentile(arr_aq, 10, axis=0),
+        "aq_p50": np.percentile(arr_aq, 50, axis=0),
+        "aq_p90": np.percentile(arr_aq, 90, axis=0),
+        "fin_p10": np.percentile(arr_fin, 10, axis=0),
+        "fin_p50": np.percentile(arr_fin, 50, axis=0),
+        "fin_p90": np.percentile(arr_fin, 90, axis=0),
+        "n_samples": n_samples,
+    }
+
+def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, t_temp,
+                               hrc_aq, hrc_temp, flag_data, DI_in, unc_data=None):
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    mid_idx = len(hrc_aq) // 2
+
+    lines = [
+        "========================================================================",
+        "QUENCHIQ SIMULATION SUMMARY (EDUCATIONAL SCREENING ESTIMATE)",
+        "NOT a certified record. Not validated for CQI-9 / AMS 2759 compliance.",
+        "Verify with measured hardness (ASTM E18) before any production decision.",
+        f"Generated Timestamp: {timestamp}",
+        "========================================================================",
+        "",
+        "1. MATERIAL & GEOMETRY SPECIFICATION",
+        f"   - Alloy Grade        : {grade}",
+        f"   - Section Diameter   : {dia_mm:.1f} mm (Radius: {dia_mm/2.0:.1f} mm)",
+        f"   - Ideal Diameter (DI): {DI_in:.2f} inches (ASTM A255)",
+        "",
+        "2. THERMAL CYCLE PARAMETERS",
+        f"   - Austenitizing Temp : {T_aust:.1f} C | Soak Time: {soak_min:.0f} min",
+        f"   - Quench Medium      : {medium.upper()} (Grossmann H = {flag_data['grossmann_H']:.2f})",
+        f"   - Tempering Cycle    : {T_temp:.1f} C for {t_temp:.1f} hrs",
+        "",
+        "3. RADIAL HARDNESS PROFILE (NOMINAL & p10-p90 UNCERTAINTY BAND)",
+        f"   - Surface Hardness   : {hrc_aq[-1]:.1f} HRC (AQ) --> {hrc_temp[-1]:.1f} HRC (Final)",
+        f"   - Mid-Radius Hardness: {hrc_aq[mid_idx]:.1f} HRC (AQ) --> {hrc_temp[mid_idx]:.1f} HRC (Final)",
+        f"   - Core Hardness      : {hrc_aq[0]:.1f} HRC (AQ) --> {hrc_temp[0]:.1f} HRC (Final)",
+    ]
+
+    if unc_data is not None:
+        lines.extend([
+            f"   - Surface p10-p90    : {unc_data['fin_p10'][-1]:.1f} to {unc_data['fin_p90'][-1]:.1f} HRC (n={unc_data['n_samples']} MC runs)",
+            f"   - Core p10-p90       : {unc_data['fin_p10'][0]:.1f} to {unc_data['fin_p90'][0]:.1f} HRC",
+        ])
+
+    lines.extend([
+        "",
+        "4. THERMAL GRADIENT & QUALITATIVE SCREENING NOTE",
+        f"   - Max Thermal Gradient: {flag_data['max_delta_T_C']:.1f} C (at t = {flag_data['time_max_dT_s']:.1f} s)",
+        f"   - Screening Note      : {flag_data['message']}",
+        "========================================================================"
+    ])
+    return "\n".join(lines)
