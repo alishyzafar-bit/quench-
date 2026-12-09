@@ -3,29 +3,32 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
-from thermal_solver_1d import solve_1d_thermal_engine, recommended_sim_time
+from thermal_solver_1d import recommended_sim_time
 from metallurgy_solver_1d import (
     calculate_pags,
     calculate_critical_temps,
-    simulate_phase_transformations,
+    run_coupled_quench_simulation,
     predict_radial_hardness,
 )
-from jominy_calibration import calculate_ideal_diameter_DI, predict_jominy_curve, validation_summary
+from jominy_calibration import (
+    calculate_ideal_diameter_DI,
+    predict_jominy_curve,
+    validate_and_calibrate_grade,
+    validation_summary,
+)
 from industrial_features import (
     AISI_TOLERANCE_BANDS,
     calculate_tempered_hardness,
-    assess_quench_crack_risk,
+    assess_quench_cracking_flag,
     compute_chemistry_hardenability_band,
     generate_compliance_report,
 )
 
 st.set_page_config(
-    page_title="QuenchIQ Quench Simulator",
-    page_icon="🔥",
+    page_title="QuenchIQ — Quench & Temper Simulator",
     layout="wide"
 )
 
-# Custom Industrial Steel Theme Styling
 st.markdown("""
     <style>
     .main { background-color: #0f172a; color: #f8fafc; }
@@ -47,12 +50,12 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 st.title("QuenchIQ — Quench & Temper Simulator")
-st.caption("1D radial finite-difference solver • JMAK/Scheil + Koistinen-Marburger kinetics • ASTM A255 & E140")
+st.caption("Coupled 1D radial finite-difference solver | JMAK/Scheil + Koistinen-Marburger kinetics | ASTM A255 & E140")
 _val = validation_summary()
 st.info(
     f"Screening model, not a certified design tool. Jominy fit error vs. {_val['n_grades']} ASM benchmark grades: "
     f"RMSE {_val['overall_rmse']:.1f} HRC (max {_val['max_abs_error']:.1f} HRC). "
-    "Confirm with measured hardness before any production decision."
+    "Verify with measured hardness (ASTM E18) before any production decision."
 )
 
 # =====================================================================
@@ -76,7 +79,7 @@ else:
 
 st.sidebar.header("2. Geometry & Austenitizing")
 dia_mm = st.sidebar.slider("Bar Diameter (mm)", 10.0, 150.0, 50.0, 5.0)
-T_aust = st.sidebar.slider("Austenitizing Temp (°C)", 780.0, 950.0, 850.0, 5.0)
+T_aust = st.sidebar.slider("Austenitizing Temp (°C)", 760.0, 950.0, 850.0, 5.0)
 soak_min = st.sidebar.slider("Soak Time (minutes)", 10.0, 120.0, 30.0, 5.0)
 
 st.sidebar.header("3. Quenching Parameters")
@@ -90,36 +93,49 @@ T_temper = st.sidebar.slider("Tempering Temp (°C)", 150.0, 680.0, 520.0, 10.0, 
 t_temper = st.sidebar.slider("Tempering Time (hours)", 0.5, 8.0, 2.0, 0.5, disabled=not apply_temper)
 
 # =====================================================================
-# RUN 4-PHASE SIMULATION ENGINE
+# AUSTENITIZATION GUARD (Tier 1.2)
+# =====================================================================
+d_gamma_pre, _ = calculate_pags(T_aust, soak_min)
+crit_pre = calculate_critical_temps(comp, d_gamma_pre)
+min_aust_temp = crit_pre["Ae3"] + 20.0
+
+if T_aust < min_aust_temp:
+    st.error(
+        f"Incomplete austenitization: selected temperature ({T_aust:.0f} °C) is below Ae3 + 20 °C "
+        f"({min_aust_temp:.0f} °C, where Ae3 = {crit_pre['Ae3']:.0f} °C). "
+        "Increase the austenitizing temperature in the sidebar to run the quench model."
+    )
+    st.stop()
+
+# =====================================================================
+# RUN COUPLED SIMULATION ENGINE
 # =====================================================================
 radius_m = (dia_mm / 2.0) / 1000.0
 sim_time = recommended_sim_time(dia_mm, medium, agitation)
 dt_sim = max(0.05, sim_time / 6000.0)
 
-@st.cache_data(show_spinner="Running quench simulation...")
+@st.cache_data(show_spinner="Running coupled quench simulation...")
 def run_simulation(comp_items, dia_mm, T_aust, soak_min, medium, agitation, T_fluid,
                    apply_temper, T_temper, t_temper, sim_time, dt_sim):
     comp = dict(comp_items)
     radius_m = (dia_mm / 2.0) / 1000.0
-    d_gamma, astm_G = calculate_pags(T_aust, soak_min)
-    crit = calculate_critical_temps(comp, d_gamma)
-    DI_inch, DI_mm = calculate_ideal_diameter_DI(comp, astm_G)
-    t_arr, r_arr, T_hist = solve_1d_thermal_engine(
-        radius_m=radius_m, T_initial=T_aust, T_fluid=T_fluid, medium=medium, agitation=agitation,
-        Ms=crit["Ms"], total_time=sim_time, dt=dt_sim, n_nodes=31,
+    d_gamma, astm_G, crit, t_arr, r_arr, T_hist, phases = run_coupled_quench_simulation(
+        radius_m=radius_m, T_aust_C=T_aust, soak_time_min=soak_min,
+        T_fluid=T_fluid, medium=medium, agitation=agitation,
+        comp=comp, total_time=sim_time, dt=dt_sim, n_nodes=31
     )
-    phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=T_aust, soak_time_min=soak_min)
+    DI_inch, DI_mm = calculate_ideal_diameter_DI(comp, astm_G)
     hrc_aq = predict_radial_hardness(t_arr, T_hist, phases, comp)
     if apply_temper:
         hrc_final, hjp = calculate_tempered_hardness(hrc_aq, phases, comp, T_temper_C=T_temper, time_hours=t_temper)
     else:
         hrc_final, hjp = hrc_aq.copy(), 0.0
-    risk = assess_quench_crack_risk(t_arr, T_hist, phases, comp, medium=medium, agitation=agitation)
+    flag_data = assess_quench_cracking_flag(t_arr, T_hist, phases, comp, dia_mm, medium=medium, agitation=agitation)
     jominy = predict_jominy_curve(comp, T_aust_C=T_aust, soak_time_min=soak_min)
-    return d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases, hrc_aq, hrc_final, hjp, risk, jominy
+    return d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases, hrc_aq, hrc_final, hjp, flag_data, jominy
 
 (d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases,
- hrc_aq, hrc_final, hjp, risk_data, jominy_data) = run_simulation(
+ hrc_aq, hrc_final, hjp, flag_data, jominy_data) = run_simulation(
     tuple(sorted(comp.items())), dia_mm, T_aust, soak_min, medium, agitation, T_fluid,
     apply_temper, T_temper, t_temper, sim_time, dt_sim,
 )
@@ -129,33 +145,38 @@ if T_hist[-1, 0] > 200.0:
     st.warning(f"Core is still {T_hist[-1, 0]:.0f} °C at the end of the simulated window; increase simulation time for full transformation.")
 
 # =====================================================================
-# TOP KPI METRICS
+# TOP KPI CARDS (Tier 0: clean values without fake metric deltas)
 # =====================================================================
 col1, col2, col3, col4, col5 = st.columns(5)
-col1.metric("Surface Hardness", f"{hrc_final[-1]:.1f} HRC", f"AQ: {hrc_aq[-1]:.1f} HRC")
-col2.metric("Core Hardness", f"{hrc_final[0]:.1f} HRC", f"AQ: {hrc_aq[0]:.1f} HRC")
-col3.metric("Ideal Diameter (DI)", f"{DI_inch:.2f} in", f"{DI_mm:.1f} mm")
-col4.metric("Ms / PAGS", f"{crit['Ms']:.0f} °C", f"{d_gamma:.1f} µm (G={astm_G:.1f})")
-col5.metric("Crack Risk Index", f"{risk_data['crack_risk_score']:.0f} / 100", f"ΔTmax: {risk_data['max_delta_T_C']:.0f} °C")
+with col1:
+    st.metric("Surface Hardness", f"{hrc_final[-1]:.1f} HRC")
+    st.caption(f"As-quenched: {hrc_aq[-1]:.1f} HRC")
+with col2:
+    st.metric("Core Hardness", f"{hrc_final[0]:.1f} HRC")
+    st.caption(f"As-quenched: {hrc_aq[0]:.1f} HRC")
+with col3:
+    st.metric("Ideal Diameter (DI)", f"{DI_inch:.2f} in")
+    st.caption(f"{DI_mm:.1f} mm (ASTM A255)")
+with col4:
+    st.metric("Ms Temperature", f"{crit['Ms']:.0f} °C")
+    st.caption(f"PAGS: {d_gamma:.1f} µm (G={astm_G:.1f})")
+with col5:
+    st.metric("Max Thermal Gradient", f"{flag_data['max_delta_T_C']:.0f} °C")
+    st.caption(f"Peak at t = {flag_data['time_max_dT_s']:.1f} s")
 
-if risk_data["crack_risk_score"] >= 65:
-    st.error(f"Warning: {risk_data['risk_level']}")
-elif risk_data["crack_risk_score"] >= 35:
-    st.warning(f"Note: {risk_data['risk_level']}")
+if flag_data["is_flagged"]:
+    st.warning(flag_data["message"])
 else:
-    st.success(f"Status: {risk_data['risk_level']}")
+    st.info(flag_data["message"])
 
 # =====================================================================
-# INTERACTIVE CHARTS (7 TABS)
+# INTERACTIVE CHARTS (4 CLEAN TABS)
 # =====================================================================
-tab1, tab2, tab_2d, tab3, tab4, tab5, tab6 = st.tabs([
-    "📉 1D Cooling Curves",
-    "📊 Radial Hardness (U-Curve)",
-    "🎯 2D Bar Cross-Section",
-    "🔬 Microstructure Profile",
-    "📐 ASTM A255 Jominy Curve",
-    "📋 Run Summary",
-    "📖 Learn & Limits"
+tab1, tab2, tab3, tab4 = st.tabs([
+    "Cooling",
+    "Hardness profile",
+    "Microstructure",
+    "Report"
 ])
 
 with tab1:
@@ -172,94 +193,101 @@ with tab1:
         height=450
     )
     st.plotly_chart(fig_cool, use_container_width=True)
-
 with tab2:
-    fig_hrc = go.Figure()
-    fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_aq, mode="lines+markers", name="As-Quenched (HRC)", line=dict(color="#f87171", width=2.5)))
+    view_mode = st.radio(
+        "Display View",
+        ["1D Radial Profile (U-Curve)", "2D Circular Cross-Section"],
+        horizontal=True
+    )
+
     if apply_temper:
-        fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_final, mode="lines+markers", name=f"Tempered ({T_temper:.0f}°C)", line=dict(color="#34d399", width=3)))
-
-    if chem_mode == "Nominal":
-        with st.spinner("Computing AISI Min/Max Chemistry Hardenability Band..."):
-            band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min, agitation=agitation, T_fluid=T_fluid)
-            fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Limit", line=dict(color="rgba(148,163,184,0.4)", dash="dot")))
-            fig_hrc.add_trace(go.Scatter(
-                x=band["min"]["r_mm"], y=band["min"]["HRC"], mode="lines", name="AISI Min Band",
-                fill="tonexty", fillcolor="rgba(148,163,184,0.18)", line=dict(color="rgba(148,163,184,0.4)", dash="dot")
-            ))
-
-    fig_hrc.update_layout(
-        title="Radial Hardness Profile (0 mm = Core  --->  Surface)",
-        xaxis_title="Radial Distance from Center (mm)",
-        yaxis_title="Hardness (HRC)",
-        yaxis=dict(range=[20, 68]),
-        template="plotly_dark",
-        height=450
-    )
-    st.plotly_chart(fig_hrc, use_container_width=True)
-with tab_2d:
-    st.subheader("2D Circular Cross-Section Hardness Map")
-    st.caption("Visualizes the internal hardness distribution across the cut face of the steel bar (Center = Core, Edge = Surface).")
-
-    col_2d_opt, col_2d_info = st.columns([1, 2])
-    with col_2d_opt:
-        view_state = st.radio(
-            "Select Hardness State",
-            ["Final (After Tempering)" if apply_temper else "As-Quenched", "As-Quenched (Before Tempering)"],
-            horizontal=False
-        )
-    active_hrc = hrc_final if view_state.startswith("Final") else hrc_aq
-
-    # 2D circular grid banayein (-R se +R tak)
-    R_max = dia_mm / 2.0
-    grid_res = 220
-    x_lin = np.linspace(-R_max, R_max, grid_res)
-    y_lin = np.linspace(-R_max, R_max, grid_res)
-    X_grid, Y_grid = np.meshgrid(x_lin, y_lin)
-    R_grid = np.sqrt(X_grid**2 + Y_grid**2)
-
-    # Radial hardness ko 2D circle par map karein aur bar ke bahar ka hissa blank (NaN) rakhein
-    H_grid = np.interp(R_grid, r_mm, active_hrc)
-    H_grid[R_grid > R_max] = np.nan
-
-    fig_2d = go.Figure(data=go.Heatmap(
-        x=x_lin,
-        y=y_lin,
-        z=H_grid,
-        colorscale="Turbo",  # Blue (Soft/Core) -> Green/Yellow -> Red (Hard/Surface)
-        zmin=20,
-        zmax=65,
-        colorbar=dict(title="Hardness<br>(HRC)", ticksuffix=" HRC"),
-        hovertemplate="X: %{x:.1f} mm<br>Y: %{y:.1f} mm<br>Hardness: %{z:.1f} HRC<extra></extra>"
-    ))
-
-    # Bar ki bahari boundary (outer circle) draw karein
-    theta_c = np.linspace(0, 2 * np.pi, 200)
-    fig_2d.add_trace(go.Scatter(
-        x=R_max * np.cos(theta_c),
-        y=R_max * np.sin(theta_c),
-        mode="lines",
-        line=dict(color="#f8fafc", width=2.5),
-        name="Bar Surface",
-        showlegend=False,
-        hoverinfo="skip"
-    ))
-
-    fig_2d.update_layout(
-        title=f"{grade} ({dia_mm:.0f} mm Dia) — Cross-Section Hardness ({view_state})",
-        xaxis=dict(title="Width (mm)", scaleanchor="y", scaleratio=1, showgrid=False, zeroline=False),
-        yaxis=dict(title="Height (mm)", showgrid=False, zeroline=False),
-        template="plotly_dark",
-        height=540
-    )
-    st.plotly_chart(fig_2d, use_container_width=True)
-
-    # Exhibition judges ke liye quick summary line
-    diff_hrc = active_hrc[-1] - active_hrc[0]
-    if diff_hrc < 3.0:
-        st.success(f"**Through-Hardened:** Surface ({active_hrc[-1]:.1f} HRC) aur Core ({active_hrc[0]:.1f} HRC) mein sirf {diff_hrc:.1f} HRC ka farq hai—poora bar andar tak sakht hai.")
+        state_options = ["Final (After Tempering)", "As-Quenched (Before Tempering)"]
     else:
-        st.info(f"**Case / Gradient Hardened:** Surface ({active_hrc[-1]:.1f} HRC) Core ({active_hrc[0]:.1f} HRC) se {diff_hrc:.1f} HRC zyada sakht hai (Hard outer shell, tough core).")
+        state_options = ["As-Quenched"]
+
+    selected_state = st.radio("Hardness State", state_options, horizontal=True)
+    active_hrc = hrc_final if selected_state.startswith("Final") else hrc_aq
+
+    if view_mode == "1D Radial Profile (U-Curve)":
+        fig_hrc = go.Figure()
+        fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_aq, mode="lines+markers", name="As-Quenched (HRC)", line=dict(color="#f87171", width=2.5)))
+        if apply_temper:
+            fig_hrc.add_trace(go.Scatter(x=r_mm, y=hrc_final, mode="lines+markers", name=f"Tempered ({T_temper:.0f}°C)", line=dict(color="#34d399", width=3)))
+
+        if chem_mode == "Nominal":
+            with st.spinner("Computing AISI Min/Max Chemistry Hardenability Band..."):
+                band = compute_chemistry_hardenability_band(grade, radius_m=radius_m, medium=medium, T_aust_C=T_aust, soak_min=soak_min, agitation=agitation, T_fluid=T_fluid)
+                fig_hrc.add_trace(go.Scatter(x=band["max"]["r_mm"], y=band["max"]["HRC"], mode="lines", name="AISI Max Limit", line=dict(color="rgba(148,163,184,0.4)", dash="dot")))
+                fig_hrc.add_trace(go.Scatter(
+                    x=band["min"]["r_mm"], y=band["min"]["HRC"], mode="lines", name="AISI Min Band",
+                    fill="tonexty", fillcolor="rgba(148,163,184,0.18)", line=dict(color="rgba(148,163,184,0.4)", dash="dot")
+                ))
+
+        fig_hrc.update_layout(
+            title="Radial Hardness Profile (0 mm = Core  --->  Surface)",
+            xaxis_title="Radial Distance from Center (mm)",
+            yaxis_title="Hardness (HRC)",
+            yaxis=dict(range=[20, 68]),
+            template="plotly_dark",
+            height=450
+        )
+        st.plotly_chart(fig_hrc, use_container_width=True)
+    else:
+        R_max = dia_mm / 2.0
+        grid_res = 220
+        x_lin = np.linspace(-R_max, R_max, grid_res)
+        y_lin = np.linspace(-R_max, R_max, grid_res)
+        X_grid, Y_grid = np.meshgrid(x_lin, y_lin)
+        R_grid = np.sqrt(X_grid**2 + Y_grid**2)
+
+        H_grid = np.interp(R_grid, r_mm, active_hrc)
+        H_grid[R_grid > R_max] = np.nan
+
+        fig_2d = go.Figure(data=go.Heatmap(
+            x=x_lin,
+            y=y_lin,
+            z=H_grid,
+            colorscale="Turbo",
+            zmin=20,
+            zmax=65,
+            colorbar=dict(title="Hardness<br>(HRC)", ticksuffix=" HRC"),
+            hovertemplate="X: %{x:.1f} mm<br>Y: %{y:.1f} mm<br>Hardness: %{z:.1f} HRC<extra></extra>"
+        ))
+
+        theta_c = np.linspace(0, 2 * np.pi, 200)
+        fig_2d.add_trace(go.Scatter(
+            x=R_max * np.cos(theta_c),
+            y=R_max * np.sin(theta_c),
+            mode="lines",
+            line=dict(color="#f8fafc", width=2.5),
+            showlegend=False,
+            hoverinfo="skip"
+        ))
+
+        fig_2d.update_layout(
+            title=f"{grade} ({dia_mm:.0f} mm Dia) — Cross-Section Hardness ({selected_state})",
+            xaxis=dict(title="Width (mm)", range=[-R_max * 1.05, R_max * 1.05], showgrid=False, zeroline=False),
+            yaxis=dict(title="Height (mm)", range=[-R_max * 1.05, R_max * 1.05], showgrid=False, zeroline=False),
+            template="plotly_dark",
+            width=520,
+            height=520
+        )
+        _, col_sq, _ = st.columns([1, 2, 1])
+        with col_sq:
+            st.plotly_chart(fig_2d, use_container_width=False)
+
+    # Through-hardened verdict using profile minimum (Tier 1.2)
+    drop_from_surface = active_hrc[-1] - float(active_hrc.min())
+    if drop_from_surface <= 5.0:
+        st.success(
+            f"Through-hardened profile: minimum section hardness ({active_hrc.min():.1f} HRC) is within "
+            f"{drop_from_surface:.1f} HRC of the surface ({active_hrc[-1]:.1f} HRC)."
+        )
+    else:
+        st.info(
+            f"Gradient-hardened profile: hardness drops by {drop_from_surface:.1f} HRC from surface "
+            f"({active_hrc[-1]:.1f} HRC) to minimum section point ({active_hrc.min():.1f} HRC)."
+        )
 
 with tab3:
     fig_phase = go.Figure()
@@ -278,44 +306,60 @@ with tab3:
     st.plotly_chart(fig_phase, use_container_width=True)
 
 with tab4:
+    st.subheader("ASTM A255 Jominy Hardenability & Benchmark Comparison")
     fig_jom = go.Figure()
     fig_jom.add_trace(go.Scatter(
         x=jominy_data["j_sixteenths"], y=jominy_data["HRC"], mode="lines+markers",
-        name=f"{grade} Jominy Curve (DI={DI_inch:.2f}\")", line=dict(color="#38bdf8", width=3)
+        name=f"Model Prediction ({grade}, DI={DI_inch:.2f}\")", line=dict(color="#38bdf8", width=3)
     ))
+
+    # Overlay measured ASM benchmark points when using Nominal chemistry (Tier 1.5)
+    if chem_mode == "Nominal" and grade in ["AISI 4140", "AISI 4340", "AISI 1045"]:
+        bench = validate_and_calibrate_grade(grade)
+        hover_txt = [
+            f"J{int(j)}: Measured {exp:.1f} HRC | Model {pred:.1f} HRC (Error: {err:+.1f} HRC)"
+            for j, exp, pred, err in zip(bench["j_pos"], bench["exp_HRC"], bench["pred_HRC"], bench["residuals"])
+        ]
+        fig_jom.add_trace(go.Scatter(
+            x=bench["j_pos"], y=bench["exp_HRC"], mode="markers",
+            name=f"ASM Published Benchmark ({grade}, RMSE={bench['RMSE_HRC']:.1f} HRC)",
+            marker=dict(color="#fbbf24", size=10, symbol="diamond"),
+            text=hover_txt,
+            hoverinfo="text"
+        ))
+
     fig_jom.update_layout(
         title="ASTM A255 Jominy End-Quench Hardenability Curve",
         xaxis_title="Distance from Quenched End (1/16 inch)",
         yaxis_title="Hardness (HRC)",
         yaxis=dict(range=[15, 68]),
         template="plotly_dark",
-        height=450
+        height=420
     )
     st.plotly_chart(fig_jom, use_container_width=True)
 
-with tab5:
+    st.subheader("Simulation Summary Report")
     report_str = generate_compliance_report(
         grade, dia_mm, medium, T_aust, soak_min,
         T_temper if apply_temper else 25.0,
         t_temper if apply_temper else 0.0,
-        hrc_aq, hrc_final, risk_data, DI_inch
+        hrc_aq, hrc_final, flag_data, DI_inch
     )
-    st.text_area("Run summary (educational estimate)", report_str, height=360)
+    st.text_area("Run summary (educational screening estimate)", report_str, height=340)
     st.download_button(
-        label="📥 Download Run Summary (.txt)",
+        label="Download Run Summary (.txt)",
         data=report_str,
         file_name=f"QuenchIQ_Run_{grade.replace(' ', '_')}.txt",
         mime="text/plain"
     )
 
-with tab6:
-    st.subheader("Physics, scope and limits")
+    st.subheader("Physics, Scope & Known Limitations")
     st.markdown(
         r"""
-* **1D radial solver.** Crank-Nicolson finite differences with temperature-dependent $k(T)$, $c_p(T)$, and transformation latent heat.
+* **Coupled 1D radial solver.** Crank-Nicolson finite differences with temperature-dependent $k(T)$, $c_p(T)$, and step-coupled transformation latent heat feedback.
 * **Boiling regimes.** The $h(T)$ tables approximate vapor-blanket, nucleate-boiling, and liquid-convection cooling stages.
 * **Kinetics.** Ferrite/pearlite and bainite use JMAK + Scheil additivity; martensite uses Koistinen-Marburger kinetics.
-* **Jominy / DI.** DI follows ASTM A255 multiplying factors. The curve shape is fitted to 3 ASM benchmark grades (4140, 4340, 1045).
+* **Jominy / DI.** DI follows ASTM A255 multiplying factors with a carbon base-diameter curve peaking near 0.80 wt% C.
 * **Known limits.** Plain-carbon and low-alloy steels only. No carburizing, no residual stress/distortion FEM. Not validated for CQI-9 or AMS 2759.
         """
     )
