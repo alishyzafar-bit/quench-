@@ -6,11 +6,12 @@ from hardness_utils import max_martensite_hrc
 # 1. ASTM A255 IDEAL DIAMETER (DI) & JOMINY COOLING RATES
 # =====================================================================
 
+
 def calculate_ideal_diameter_DI(comp, astm_G=7.0):
     """Grossmann ideal critical diameter DI (inches, mm) from chemistry and grain size.
 
-    DI = D_base(C, G) x f_Mn x f_Si x f_Cr x f_Ni x f_Mo  (ASTM A255 multiplying factors).
-    D_base is a fit to the ASTM A255 carbon/grain-size base-diameter curve (G = 7 reference).
+    DI = D_base(C, G) x f_Mn x f_Si x f_Cr x f_Ni x f_Mo (ASTM A255 multiplying factors).
+    D_base is a fit to the ASTM A255 carbon/grain-size base-diameter curve (G = 7 ref).
     Typical results: 1045 ~0.9 in, 4140 ~4.3 in, 4340 ~5.6 in.
     """
     C = comp.get('C', 0.40)
@@ -39,7 +40,7 @@ def get_jominy_cooling_rates_700C(j_sixteenths):
     """
     # Standard experimental Jominy cooling rates at 700°C (°C/s)
     j_ref = np.array([1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32])
-    cr_ref = np.array([310.0, 170.0, 105.0, 68.0, 48.0, 35.0, 22.0, 15.5, 11.5, 7.2, 5.1, 3.9, 2.6])
+    cr_ref = np.array([310.0, 170.0, 105.0, 68.0, 48.0, 35.0, 22.0, 15.5, 11.5, 7.2, 5.2, 4.1, 3.0])
     return np.interp(j_sixteenths, j_ref, cr_ref)
 
 
@@ -47,7 +48,7 @@ def get_jominy_cooling_rates_700C(j_sixteenths):
 # 2. ASTM A255 JOMINY HARDNESS CURVE PREDICTOR (CALIBRATED)
 # =====================================================================
 
-# Fitted on the three benchmark grades below (see tests/test_model.py for the error budget).
+# Fitted on the three benchmark grades below (see tests/test_model.py for the error bounds)
 JOMINY_FIT = {"k": 2.376, "p": 1.449, "n": 1.728, "hrc_fp": 22.0}
 
 
@@ -108,7 +109,7 @@ ASM_BENCHMARKS = {
 
 
 def validate_and_calibrate_grade(grade_name):
-    """Compare the model with the benchmark curve and report the true error (no hidden tuning)."""
+    """Compare the model with the benchmark curve and report the true error (no hidden fudge factor)."""
     data = ASM_BENCHMARKS[grade_name]
     res = predict_jominy_curve(data["comp"], T_aust_C=data["T_aust"])
     pred = np.interp(data["j_pos"], res["j_sixteenths"], res["HRC"])
@@ -139,19 +140,3 @@ def validation_summary():
         "n_points": int(all_err.size),
     }
 
-
-# =====================================================================
-# PHASE 3 VERIFICATION RUN (ALL STANDARD BENCHMARK GRADES)
-# =====================================================================
-
-if __name__ == "__main__":
-    print("=== PHASE 3: ASTM A255 JOMINY CALIBRATION & VALIDATION ===")
-    for grade in ASM_BENCHMARKS.keys():
-        val = validate_and_calibrate_grade(grade)
-        status = "PASS (<= ±2.5 HRC)" if val["RMSE_HRC"] <= 2.5 else "NEEDS TUNING"
-        print(f"\nGrade: {grade} | DI = {val['DI_inch']:.2f}\" ({val['DI_mm']:.1f} mm) | Gain = {val['optimal_gain']:.2f}")
-        print(f"Validation RMSE: ±{val['RMSE_HRC']:.2f} HRC | Status: {status}")
-        print("J-Dist (1/16\") | ASM Exp (HRC) | Predicted (HRC) | Error (HRC)")
-        print("-" * 64)
-        for j, exp_v, pred_v, err_v in zip(val["j_pos"], val["exp_HRC"], val["pred_HRC"], val["residuals"]):
-            print(f"J{int(j):<12} | {exp_v:13.1f} | {pred_v:15.1f} | {err_v:+11.2f}")
