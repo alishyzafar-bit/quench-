@@ -56,14 +56,14 @@ def get_quenchant_h(T_surf, medium="oil", agitation=1.0):
     3. Liquid convection
     """
     if medium.lower() == "water":
-        T_points = np.array([20, 100, 250, 450, 650, 850])
-        h_points = np.array([1200, 3500, 9500, 11000, 2500, 600])
+        T_points = np.array([20, 100, 250, 450, 650, 750, 850])
+        h_points = np.array([1500, 4000, 9500, 12000, 7000, 2500, 1000])
     elif medium.lower() == "polymer":
-        T_points = np.array([20, 100, 250, 400, 580, 850])
-        h_points = np.array([800, 2000, 5500, 6500, 1200, 400])
+        T_points = np.array([20, 100, 250, 400, 580, 700, 850])
+        h_points = np.array([900, 2200, 5500, 6500, 4500, 1500, 700])
     else:  # Standard Quench Oil (default)
-        T_points = np.array([20, 150, 300, 480, 620, 850])
-        h_points = np.array([450, 1100, 3200, 3800, 650, 300])
+        T_points = np.array([20, 150, 300, 480, 600, 700, 850])
+        h_points = np.array([400, 1000, 2400, 3000, 2600, 1200, 600])
 
     h_val = np.interp(T_surf, T_points, h_points) * agitation
     return float(h_val)
@@ -73,7 +73,7 @@ def get_quenchant_h(T_surf, medium="oil", agitation=1.0):
 # MILESTONE 1C: Latent Heat Source & Effective Cp Coupling
 # =====================================================================
 
-def get_latent_heat_cp_boost(T, cooling_rate, Ms=350.0, Mf=150.0, Ar3=720.0, Ar1=650.0):
+def get_latent_heat_cp_boost(T, cooling_rate, Ms=350.0, Mf=150.0, Ar3=760.0, Ar1=650.0):
     """
     Phase transformation ke dauran kharij hone wali latent heat ko
     Effective Specific Heat (cp_eff = cp + dH/dT) mein shamil karta hai.
@@ -88,7 +88,7 @@ def get_latent_heat_cp_boost(T, cooling_rate, Ms=350.0, Mf=150.0, Ar3=720.0, Ar1
 
     for i in range(len(T)):
         # Agar cooling rate slow/moderate hai (< 25 °C/s), toh diffusional transformation hogi
-        if abs(cooling_rate[i]) < 25.0 and (Ar1 <= T[i] <= Ar3):
+        if Ar1 <= T[i] <= Ar3:
             dT_range = max(Ar3 - Ar1, 1.0)
             cp_latent[i] = dH_diffusional / dT_range
 
@@ -103,6 +103,12 @@ def get_latent_heat_cp_boost(T, cooling_rate, Ms=350.0, Mf=150.0, Ar3=720.0, Ar1
 # =====================================================================
 # Complete Phase 1: 1D Radial Nonlinear Thermal Solver (with Latent Heat)
 # =====================================================================
+
+def recommended_sim_time(dia_mm, medium="oil", agitation=1.0):
+    """Time (s) long enough for the core to cool below ~100 C (diffusion scaling d^2)."""
+    k = {"water": 0.05, "polymer": 0.09, "oil": 0.13}.get(str(medium).lower(), 0.13)
+    return float(min(1800.0, max(60.0, k * dia_mm ** 2 / max(agitation, 0.5) ** 0.3)))
+
 
 def solve_1d_thermal_engine(
     radius_m=0.025,       # 25 mm radius (50 mm diameter bar)
