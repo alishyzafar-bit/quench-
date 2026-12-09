@@ -1,19 +1,13 @@
 import numpy as np
-from metallurgy_solver_1d import calculate_pags, calculate_critical_temps
+from metallurgy_solver_1d import calculate_pags
 from hardness_utils import max_martensite_hrc
 
-# =====================================================================
-# 1. ASTM A255 IDEAL DIAMETER (DI) & JOMINY COOLING RATES
-# =====================================================================
-
+# ASTM A255 Grossmann base diameter curve (inches at ASTM grain size G = 7), peaking near 0.80 wt% C
+_C_KNOTS = np.array([0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00, 1.10])
+_DBASE_G7 = np.array([0.05, 0.09, 0.14, 0.18, 0.215, 0.245, 0.270, 0.290, 0.300, 0.285, 0.265, 0.245])
 
 def calculate_ideal_diameter_DI(comp, astm_G=7.0):
-    """Grossmann ideal critical diameter DI (inches, mm) from chemistry and grain size.
-
-    DI = D_base(C, G) x f_Mn x f_Si x f_Cr x f_Ni x f_Mo (ASTM A255 multiplying factors).
-    D_base is a fit to the ASTM A255 carbon/grain-size base-diameter curve (G = 7 ref).
-    Typical results: 1045 ~0.9 in, 4140 ~4.3 in, 4340 ~5.6 in.
-    """
+    """Grossmann ideal critical diameter DI (inches, mm) from chemistry and grain size."""
     C = comp.get('C', 0.40)
     Mn = comp.get('Mn', 0.80)
     Si = comp.get('Si', 0.25)
@@ -21,7 +15,8 @@ def calculate_ideal_diameter_DI(comp, astm_G=7.0):
     Ni = comp.get('Ni', 0.0)
     Mo = comp.get('Mo', 0.0)
 
-    D_base = 0.27 * np.sqrt(max(C, 0.0)) * (1.0 - 0.05 * (astm_G - 7.0))
+    D_base = float(np.interp(C, _C_KNOTS, _DBASE_G7)) * (1.0 - 0.05 * (astm_G - 7.0))
+    D_base = max(D_base, 0.01)
 
     f_Mn = 1.0 + 3.333 * Mn if Mn <= 1.2 else 1.0 + 3.333 * 1.2 + 5.1 * (Mn - 1.2)
     f_Si = 1.0 + 0.70 * Si
@@ -32,41 +27,19 @@ def calculate_ideal_diameter_DI(comp, astm_G=7.0):
     DI_inch = D_base * f_Mn * f_Si * f_Cr * f_Ni * f_Mo
     return float(DI_inch), float(DI_inch * 25.4)
 
-
-def get_jominy_cooling_rates_700C(j_sixteenths):
-    """
-    ASTM A255 Jominy end-quench bar mein quenched end se distance (1/16 inch units)
-    par 700°C (1300°F) par cooling rate (°C/s) return karta hai.
-    """
-    # Standard experimental Jominy cooling rates at 700°C (°C/s)
-    j_ref = np.array([1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32])
-    cr_ref = np.array([310.0, 170.0, 105.0, 68.0, 48.0, 35.0, 22.0, 15.5, 11.5, 7.2, 5.2, 4.1, 3.0])
-    return np.interp(j_sixteenths, j_ref, cr_ref)
-
-
-# =====================================================================
-# 2. ASTM A255 JOMINY HARDNESS CURVE PREDICTOR (CALIBRATED)
-# =====================================================================
-
-# Fitted on the three benchmark grades below (see tests/test_model.py for the error bounds)
 JOMINY_FIT = {"k": 2.376, "p": 1.449, "n": 1.728, "hrc_fp": 22.0}
 
-
-def predict_jominy_curve(comp, T_aust_C=850.0, soak_time_min=30.0, calibration_gain=1.0):
-    """Predict the Jominy end-quench curve (HRC vs J-distance in 1/16 in).
-
-    J1 hardness is capped by the carbon-controlled martensite hardness. Decay length scales
-    with DI (power law); the far-end hardness tends to a ferrite/pearlite floor.
-    """
+def predict_jominy_curve(comp, T_aust_C=850.0, soak_time_min=30.0):
+    """Predict the Jominy end-quench curve (HRC vs J-distance in 1/16 in)."""
     C = comp.get('C', 0.40)
-    d_gamma, astm_G = calculate_pags(T_aust_C, soak_time_min)
+    _, astm_G = calculate_pags(T_aust_C, soak_time_min)
     DI_inch, DI_mm = calculate_ideal_diameter_DI(comp, astm_G)
 
     j_positions = np.array([1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32], dtype=float)
     j_mm = j_positions * 1.5875
 
     IH = max_martensite_hrc(C)
-    lam = JOMINY_FIT["k"] * max(DI_inch, 0.05) ** JOMINY_FIT["p"] * calibration_gain
+    lam = JOMINY_FIT["k"] * max(DI_inch, 0.05) ** JOMINY_FIT["p"]
     floor = min(JOMINY_FIT["hrc_fp"], IH)
 
     drop = 1.0 / (1.0 + ((j_positions - 1.0) / max(lam, 0.3)) ** JOMINY_FIT["n"])
@@ -80,11 +53,6 @@ def predict_jominy_curve(comp, T_aust_C=850.0, soak_time_min=30.0, calibration_g
         "DI_mm": DI_mm,
         "IH_HRC": IH,
     }
-
-
-# =====================================================================
-# 3. ASM / ASTM A255 BENCHMARK DATASETS & ERROR CALIBRATOR
-# =====================================================================
 
 ASM_BENCHMARKS = {
     "AISI 4140": {
@@ -107,9 +75,8 @@ ASM_BENCHMARKS = {
     }
 }
 
-
 def validate_and_calibrate_grade(grade_name):
-    """Compare the model with the benchmark curve and report the true error (no hidden fudge factor)."""
+    """Compare model predictions against published ASM benchmark points."""
     data = ASM_BENCHMARKS[grade_name]
     res = predict_jominy_curve(data["comp"], T_aust_C=data["T_aust"])
     pred = np.interp(data["j_pos"], res["j_sixteenths"], res["HRC"])
@@ -118,7 +85,6 @@ def validate_and_calibrate_grade(grade_name):
         "grade": grade_name,
         "DI_inch": res["DI_inch"],
         "DI_mm": res["DI_mm"],
-        "optimal_gain": 1.0,
         "RMSE_HRC": float(np.sqrt(np.mean(errors ** 2))),
         "max_abs_error": float(np.max(np.abs(errors))),
         "j_pos": data["j_pos"],
@@ -127,9 +93,8 @@ def validate_and_calibrate_grade(grade_name):
         "residuals": errors,
     }
 
-
 def validation_summary():
-    """Return per-grade and overall RMSE (HRC). Used by the UI so the claim is always live."""
+    """Return live per-grade and overall RMSE (HRC) across benchmark grades."""
     rows = [validate_and_calibrate_grade(g) for g in ASM_BENCHMARKS]
     all_err = np.concatenate([r["residuals"] for r in rows])
     return {
@@ -139,4 +104,3 @@ def validation_summary():
         "n_grades": len(rows),
         "n_points": int(all_err.size),
     }
-
