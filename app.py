@@ -34,19 +34,29 @@ st.set_page_config(
 st.markdown("""
     <style>
     .main { background-color: #0f172a; color: #f8fafc; }
-    div[data-testid="stMetricValue"] { font-size: 1.55rem; font-weight: 700; color: #38bdf8; }
-    div[data-testid="stMetricLabel"] { font-size: 0.9rem; color: #94a3b8; }
+    div[data-testid="stMetric"] {
+        background-color: #1e293b;
+        border: 1px solid #334155;
+        border-left: 4px solid #38bdf8;
+        padding: 12px 16px;
+        border-radius: 8px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+    }
+    div[data-testid="stMetricValue"] { font-size: 1.5rem; font-weight: 700; color: #38bdf8; }
+    div[data-testid="stMetricLabel"] { font-size: 0.85rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
     .stTabs [data-baseweb="tab-list"] { gap: 8px; }
     .stTabs [data-baseweb="tab"] {
         background-color: #1e293b;
         border-radius: 6px 6px 0px 0px;
-        padding: 8px 16px;
+        padding: 8px 18px;
         color: #cbd5e1;
+        border: 1px solid #334155;
     }
     .stTabs [aria-selected="true"] {
         background-color: #0284c7;
         color: white;
         font-weight: bold;
+        border-color: #38bdf8;
     }
     </style>
 """, unsafe_allow_html=True)
