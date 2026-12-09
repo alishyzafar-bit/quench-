@@ -150,9 +150,10 @@ else:
 # =====================================================================
 # INTERACTIVE CHARTS (6 TABS)
 # =====================================================================
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+tab1, tab2, tab_2d, tab3, tab4, tab5, tab6 = st.tabs([
     "📉 1D Cooling Curves",
     "📊 Radial Hardness (U-Curve)",
+    "🎯 2D Bar Cross-Section",
     "🔬 Microstructure Profile",
     "📐 ASTM A255 Jominy Curve",
     "📋 Run Summary",
