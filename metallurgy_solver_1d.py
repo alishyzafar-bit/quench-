@@ -1,5 +1,5 @@
 import numpy as np
-from thermal_solver_1d import solve_1d_thermal_engine
+from hardness_utils import hv_to_hrc, max_martensite_hrc
 
 
 def calculate_pags(T_aust_C, soak_time_min, d0_um=15.0):
@@ -189,7 +189,7 @@ def predict_radial_hardness(time_arr, T_history, phase_results, comp):
         HV_m = 127 + 949*C + 27*Si + 11*Mn + 8*Ni + 16*Cr + 21*log_Vr
         HV_b = -323 + 185*C + 330*Si + 153*Mn + 65*Ni + 144*Cr + 191*Mo + log_Vr*(89 + 53*C - 55*Si - 22*Mn - 10*Ni - 20*Cr - 33*Mo)
         HV_fp = 42 + 223*C + 53*Si + 30*Mn + 12.6*Ni + 7*Cr + 19*Mo + log_Vr*(10 - 19*Si + 4*Ni + 8*Cr)
-        HV_ra = 250.0
+        HV_ra = 300.0
 
         HV_total = (
             phase_results["X_martensite"][node] * HV_m
@@ -198,11 +198,9 @@ def predict_radial_hardness(time_arr, T_history, phase_results, comp):
             + phase_results["X_retained"][node] * HV_ra
         )
 
-        if HV_total < 200:
-            HRC = 20.0
-        else:
-            HRC = -68.0 + 47.0 * np.log10(HV_total) + 0.015 * HV_total
-            HRC = np.clip(HRC, 20.0, 67.0)
+        HRC = hv_to_hrc(HV_total)
+        # Physical ceiling: nothing can exceed the carbon-controlled martensite hardness
+        HRC = min(HRC, max_martensite_hrc(C))
 
         HRC_profile[node] = HRC
 
