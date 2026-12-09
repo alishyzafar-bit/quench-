@@ -1,77 +1,55 @@
-# QuenchIQ 2.1
+# QuenchIQ
 
-QuenchIQ is a Streamlit educational simulator for exploring heat-treatment concepts in **plain-carbon steel**.
+Educational Streamlit simulator for quenching and tempering of plain-carbon and low-alloy steels (1045, 4140, 4340).
+It is a screening tool, not a certified design or compliance tool.
 
-## Run locally
+## Run
 
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Project structure
+## Test
 
-```text
-QuenchIQ_2_0/
-├── app.py                    # Streamlit interface
-├── requirements.txt          # Python dependencies
-├── .streamlit/config.toml    # App theme and server settings
-├── simulation/
-│   └── engine.py             # Validated calculation model
-├── components/
-│   ├── charts.py             # Plotly visualizations
-│   └── theme.py              # Dashboard styling
-└── views/
-    ├── guide.py              # Learning/reference content
-    └── logbook.py            # Saved-run table and CSV export
+```bash
+pip install -r requirements-dev.txt
+pytest -q
 ```
 
-## Scientific scope
+## Layout
 
-The app intentionally avoids pretending that a generic formula can reproduce a real alloy's CCT diagram.
+```text
+app.py                    Streamlit UI
+thermal_solver_1d.py      1D radial Crank-Nicolson solver, k(T), cp(T), h(T), latent heat
+metallurgy_solver_1d.py   Prior-austenite grain size, Ae1/Ae3/Bs/Ms, JMAK/Scheil + Koistinen-Marburger, Maynier hardness
+jominy_calibration.py     ASTM A255 DI, Jominy curve, live benchmark error
+industrial_features.py    Tempering, crack-risk heuristic, AISI chemistry band, run summary
+hardness_utils.py         ASTM E140 HV->HRC conversion, martensite hardness ceiling
+tests/                    pytest suite (analytic solver check, physical limits, app smoke test)
+.streamlit/config.toml    Theme
+```
 
-The current model:
+## What is verified
 
-- classifies plain-carbon steel around the approximate 0.76 wt% eutectoid composition;
-- uses Ac3/A1/Acm screening boundaries for hypoeutectoid/eutectoid/hypereutectoid steel;
-- estimates Ms with a carbon-only form of the Barbier empirical relation;
-- estimates room-temperature martensite using the Koistinen–Marburger relationship;
-- allocates the remaining transformation products with a transparent qualitative screening model;
-- provides clearly labelled trend-only hardness and strength estimates;
-- draws a **schematic CCT-style screening map**, not an experimental grade-specific CCT diagram;
-- provides saved-run comparison and a live “what changed” cue for learning.
+- Thermal solver vs the analytic infinite-cylinder solution (core temperature within 1 degC).
+- HV to HRC follows the ASTM E140 table.
+- Phase fractions sum to 100% and the core finishes cooling inside the simulated window.
+- Hardness never exceeds the carbon-controlled martensite ceiling; Jominy curves never rise with distance.
+- DI falls in handbook ranges (1045 ~0.9 in, 4140 ~4.3 in, 4340 ~5.6 in).
+- Jominy fit error against the 3 benchmark grades is computed live (overall RMSE about 2.8 HRC) and shown in the UI.
 
-The literature basis includes the Koistinen–Marburger martensite relationship and the Barbier Ms relation. ASM Handbook material is used as a general heat-treatment reference. CCT/TTT behavior remains alloy- and process-specific.
+## Known limitations
 
-## Important limitations
+- The Jominy curve shape is fitted to only 3 grades. Leave-one-out error is several HRC, so do not extrapolate to other grades without adding benchmark data.
+- Quenchant h(T) tables are generic, not measured for a specific oil or polymer.
+- No carburizing, residual stress or distortion solver. The crack-risk index is a heuristic.
+- The radial hardness profile can show a slightly harder core than mid-radius for some alloy steels because of the kinetics/thermal-history interaction. Treat the profile as a trend.
+- Not validated for CQI-9 or AMS 2759. Confirm with measured hardness (ASTM E18).
 
-The app does **not** contain:
+## References
 
-- Mn, Si, Cr, Ni, Mo or other alloying chemistry;
-- grade-specific measured TTT/CCT datasets;
-- section-size heat-transfer calculations;
-- agitation-dependent heat-transfer coefficients;
-- prior-austenite grain-size effects;
-- dilatometry/metallography calibration;
-- certified hardness or tensile-property databases.
-
-Therefore, the numerical phase fractions, hardness and strength are educational estimates only.
-
-For engineering design or an actual heat-treatment recipe, use the measured/validated data for the exact steel grade and component.
-
-## Validation performed during this build
-
-- Python AST/syntax validation for every project module.
-- `compileall` validation.
-- Phase fractions verified to total 100% across edge cases.
-- Ms > Mf* checked across the supported carbon range.
-- Tempering direction checked so the simplified model does not increase hardness when tempering temperature rises.
-- Cooling-rate trend checked so faster cooling does not reduce the model's martensite fraction.
-- Plotly phase-chart and transformation-chart smoke tests performed at several cooling rates.
-- Duplicate Plotly layout arguments fixed after chart testing exposed the issue.
-
-## Selected references
-
-1. Koistinen, D.P. & Marburger, R.E. (1959), *A general equation prescribing the extent of the austenite-martensite transformation in pure iron-carbon alloys and plain carbon steels*, Acta Metallurgica, 7(1), 59–60. DOI: 10.1016/0001-6160(59)90170-1.
-2. Dossett, J.L. & Totten, G.E. (eds.) (2014), *ASM Handbook, Volume 4D: Heat Treating of Irons and Steels*, ASM International.
-3. Barbier empirical Ms relationship: implemented in carbon-only form because the current interface does not accept alloying-element chemistry.
+1. Koistinen & Marburger (1959), Acta Metallurgica 7(1), 59-60.
+2. Maynier, Dollet, Bastien (1978), hardenability / phase-hardness equations.
+3. ASTM A255 (Jominy test) and ASTM E140 (hardness conversion).
+4. ASM Handbook Vol. 4A/4D, Heat Treating of Steels.
