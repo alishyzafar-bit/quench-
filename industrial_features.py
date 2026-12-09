@@ -1,6 +1,6 @@
 import numpy as np
 from datetime import datetime
-from thermal_solver_1d import solve_1d_thermal_engine
+from thermal_solver_1d import solve_1d_thermal_engine, recommended_sim_time
 from metallurgy_solver_1d import (
     calculate_pags,
     calculate_critical_temps,
@@ -101,16 +101,21 @@ AISI_TOLERANCE_BANDS = {
 }
 
 
-def compute_chemistry_hardenability_band(grade_name, radius_m=0.025, medium="oil", T_aust_C=850.0, soak_min=30.0):
+def compute_chemistry_hardenability_band(grade_name, radius_m=0.025, medium="oil", T_aust_C=850.0,
+                                         soak_min=30.0, agitation=1.0, T_fluid=30.0):
+    """Run the full model at the AISI min / nominal / max chemistry limits."""
     band_comps = AISI_TOLERANCE_BANDS[grade_name]
     results = {}
+    total_time = recommended_sim_time(radius_m * 2000.0, medium, agitation)
+    dt = max(0.05, total_time / 6000.0)
 
     for bound in ["min", "nom", "max"]:
         comp = band_comps[bound]
         d_g, g_num = calculate_pags(T_aust_C, soak_min)
         crit = calculate_critical_temps(comp, d_g)
         t_arr, r_arr, T_hist = solve_1d_thermal_engine(
-            radius_m=radius_m, T_initial=T_aust_C, medium=medium, Ms=crit["Ms"], total_time=45.0, n_nodes=21
+            radius_m=radius_m, T_initial=T_aust_C, T_fluid=T_fluid, medium=medium,
+            agitation=agitation, Ms=crit["Ms"], total_time=total_time, dt=dt, n_nodes=21
         )
         phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=T_aust_C, soak_time_min=soak_min)
         hrc = predict_radial_hardness(t_arr, T_hist, phases, comp)
@@ -126,8 +131,9 @@ def generate_compliance_report(grade, dia_mm, medium, T_aust, soak_min, T_temp, 
 
     lines = [
         "========================================================================",
-        "QUENCHIQ INDUSTRIAL TMM SIMULATION - AUDIT COMPLIANCE PACKAGE",
-        "Standard Alignment: AIAG CQI-9 (Heat Treat System) / SAE AMS 2759",
+        "QUENCHIQ SIMULATION SUMMARY (EDUCATIONAL ESTIMATE)",
+        "NOT a certified record. Not validated for CQI-9 / AMS 2759 compliance.",
+        "Verify with measured hardness (ASTM E18) before any production decision.",
         f"Generated Timestamp: {timestamp}",
         "========================================================================",
         "",
@@ -166,7 +172,7 @@ if __name__ == "__main__":
     DI_in, _ = calculate_ideal_diameter_DI(comp, g_num)
 
     t_arr, r_arr, T_hist = solve_1d_thermal_engine(
-        radius_m=radius_m, T_initial=850.0, medium="oil", Ms=crit["Ms"], total_time=45.0, n_nodes=21
+        radius_m=radius_m, T_initial=850.0, medium="oil", Ms=crit["Ms"], total_time=325.0, dt=0.0542, n_nodes=21
     )
     phases = simulate_phase_transformations(t_arr, T_hist, comp, T_aust_C=850.0, soak_time_min=30.0)
     hrc_aq = predict_radial_hardness(t_arr, T_hist, phases, comp)
