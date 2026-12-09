@@ -8,9 +8,6 @@ from metallurgy_solver_1d import (
 from jominy_calibration import calculate_ideal_diameter_DI
 from hardness_utils import hrc_to_hv, hv_to_hrc
 
-# =====================================================================
-# INDUSTRIAL RECIPE PRESETS (Tier 3)
-# =====================================================================
 INDUSTRIAL_PRESETS = {
     "Custom (Use Sliders Below)": None,
     "Automotive Gear (AISI 4140 | 50 mm | Oil | Temper 540°C)": {
