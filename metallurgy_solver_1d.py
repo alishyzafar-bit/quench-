@@ -25,7 +25,7 @@ def calculate_critical_temps(comp, d_gamma_um=20.0):
     Ni = comp.get('Ni', 0.0)
     Mo = comp.get('Mo', 0.0)
 
-    Ae3 = 910.0 - 203.0 * np.sqrt(C) - 15.2 * Ni + 44.7 * Si + 31.5 * Mo - 30.0 * Mn - 11.0 * Cr
+    Ae3 = 910.0 - 203.0 * np.sqrt(C) - 15.2 * Ni + 44.7 * Si + 31.5 * Mo - 30.0 * Mn
     Ae1 = 723.0 - 10.7 * Mn - 16.9 * Ni + 29.1 * Si + 16.9 * Cr
     Bs = 830.0 - 270.0 * C - 90.0 * Mn - 37.0 * Ni - 70.0 * Cr - 83.0 * Mo
 
@@ -62,7 +62,7 @@ def jmak_incubation_and_rate(T, phase, comp, d_gamma_um, temps):
 
         T_nose = 620.0
         undercooling = max(Ae3 - T, 1.0)
-        tau_inc = 0.08 * retardation * np.exp(((T - T_nose) ** 2) / (2.0 * (55.0 ** 2))) * (150.0 / undercooling)
+        tau_inc = 0.08 * retardation * np.exp(((T - T_nose) ** 2) / (2.0 * (55.0 ** 2)))
         n = 1.5
         t_50 = 3.5 * tau_inc
         b = np.log(2.0) / (t_50 ** n)
@@ -76,13 +76,15 @@ def jmak_incubation_and_rate(T, phase, comp, d_gamma_um, temps):
 
         T_nose = 0.5 * (Bs + Ms) + 20.0
         undercooling = max(Bs - T, 1.0)
-        tau_inc = 0.12 * retardation * np.exp(((T - T_nose) ** 2) / (2.0 * (45.0 ** 2))) * (100.0 / undercooling)
+        tau_inc = 0.12 * retardation * np.exp(((T - T_nose) ** 2) / (2.0 * (45.0 ** 2)))
         n = 2.0
         t_50 = 3.0 * tau_inc
         b = np.log(2.0) / (t_50 ** n)
         return tau_inc, b, n
 
     return np.inf, 0.0, 1.0
+
+
 def simulate_phase_transformations(time_arr, T_history, comp, T_aust_C=850.0, soak_time_min=30.0):
     n_steps, n_nodes = T_history.shape
     dt = time_arr[1] - time_arr[0]
@@ -142,10 +144,10 @@ def simulate_phase_transformations(time_arr, T_history, comp, T_aust_C=850.0, so
                     dx = max(0.0, (x_new_norm - x_norm) * (x_b + x_aust_rem))
                     x_b += min(dx, x_aust_rem)
 
-            x_aust_before_m = max(0.0, 1.0 - (x_fp + x_b))
-            if T_curr < Ms and x_aust_before_m > 1e-5:
-                km_fraction = 1.0 - np.exp(-alpha_m * (Ms - T_min_reached))
-                x_m = x_aust_before_m * km_fraction
+        x_aust_before_m = max(0.0, 1.0 - (x_fp + x_b))
+        if T_curr < Ms and x_aust_before_m > 1e-5:
+            km_fraction = 1.0 - np.exp(-alpha_m * (Ms - T_min_reached))
+            x_m = x_aust_before_m * km_fraction
 
         X_fp[node] = x_fp
         X_bainite[node] = x_b
@@ -188,7 +190,7 @@ def predict_radial_hardness(time_arr, T_history, phase_results, comp):
 
         HV_m = 127 + 949*C + 27*Si + 11*Mn + 8*Ni + 16*Cr + 21*log_Vr
         HV_b = -323 + 185*C + 330*Si + 153*Mn + 65*Ni + 144*Cr + 191*Mo + log_Vr*(89 + 53*C - 55*Si - 22*Mn - 10*Ni - 20*Cr - 33*Mo)
-        HV_fp = 42 + 223*C + 53*Si + 30*Mn + 12.6*Ni + 7*Cr + 19*Mo + log_Vr*(10 - 19*Si + 4*Ni + 8*Cr)
+        HV_fp = 42 + 223*C + 53*Si + 30*Mn + 12.6*Ni + 7*Cr + 19*Mo + log_Vr*(10 - 19*Si + 4*Ni + 8*Cr + 130*0.0)
         HV_ra = 300.0
 
         HV_total = (
@@ -205,3 +207,4 @@ def predict_radial_hardness(time_arr, T_history, phase_results, comp):
         HRC_profile[node] = HRC
 
     return HRC_profile
+
