@@ -91,7 +91,7 @@ def check_calibration_envelope(comp, dia_mm):
     return warnings
 
 def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C=500.0, time_hours=1.0):
-    """Estimate tempered hardness by mixing constituent Vickers hardness (HV) before converting to HRC."""
+    """Estimate tempered hardness using Hollomon-Jaffe parameter and HV constituent mixing."""
     if T_temper_C <= 100.0 or time_hours <= 0.0:
         return as_quenched_HRC.copy(), 0.0
 
@@ -104,14 +104,15 @@ def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C
     T_K = T_temper_C + 273.15
     HJP = T_K * (C_hj + np.log10(max(time_hours, 0.05)))
 
-    base_tempered_M = 65.0 * np.sqrt(C / 0.40) - 0.0038 * max(0.0, HJP - 9500.0)
-    alloy_retardation = (2.8 * Cr + 6.5 * Mo + 2.2 * Si) * (max(0.0, HJP - 11000.0) / 3000.0)
+    # Calibrated softening slope against ASM Vol. 4 tempering curves (e.g. 4140 @ 520 C/2h -> ~36-38 HRC)
+    base_tempered_M = 64.0 * np.sqrt(C / 0.40) - 0.0056 * max(0.0, HJP - 9500.0)
+    alloy_retardation = (1.6 * Cr + 3.8 * Mo + 1.4 * Si) * (max(0.0, HJP - 11500.0) / 3000.0)
 
     sec_peak = 0.0
     if 475.0 <= T_temper_C <= 575.0 and (Mo > 0.1 or Cr > 0.8):
-        sec_peak = 2.5 * Mo + 0.8 * Cr
+        sec_peak = 1.5 * Mo + 0.5 * Cr
 
-    hrc_tempered_M = float(np.clip(base_tempered_M + alloy_retardation + sec_peak, 22.0, 65.0))
+    hrc_tempered_M = float(np.clip(base_tempered_M + alloy_retardation + sec_peak, 20.0, 65.0))
     hv_tempered_M = hrc_to_hv(hrc_tempered_M)
 
     n_nodes = len(as_quenched_HRC)
@@ -122,7 +123,7 @@ def calculate_tempered_hardness(as_quenched_HRC, phase_results, comp, T_temper_C
         x_other = 1.0 - x_m
         hv_aq = hrc_to_hv(as_quenched_HRC[i])
         hv_m_eff = min(hv_aq, hv_tempered_M)
-        hv_other_eff = hv_aq * (1.0 - 0.12 * max(0.0, (T_temper_C - 200.0) / 450.0))
+        hv_other_eff = hv_aq * (1.0 - 0.15 * max(0.0, (T_temper_C - 200.0) / 450.0))
         hv_mixed = x_m * hv_m_eff + x_other * hv_other_eff
         tempered_HRC[i] = hv_to_hrc(hv_mixed)
 
@@ -166,7 +167,7 @@ def assess_quench_cracking_flag(time_arr, T_history, phase_results, comp, dia_mm
     }
 def compute_uncertainty_band(
     grade_name, base_comp, chem_mode, radius_m=0.025, medium="oil", T_aust_C=850.0,
-    soak_min=30.0, agitation=1.0, T_fluid=30.0, apply_temper=True, T_temper=520.0, t_temper=2.0, n_samples=36
+    soak_min=30.0, agitation=1.0, T_fluid=30.0, apply_temper=True, T_temper=520.0, t_temper=2.0, n_samples=10
 ):
     """Monte Carlo uncertainty propagation over chemistry tolerance & +/-25% quench heat-transfer variation."""
     rng = np.random.default_rng(42)
