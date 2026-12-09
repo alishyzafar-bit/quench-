@@ -33,17 +33,28 @@ st.set_page_config(
 
 st.markdown("""
     <style>
-    .main { background-color: #0f172a; color: #f8fafc; }
     div[data-testid="stMetric"] {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-left: 4px solid #38bdf8;
-        padding: 12px 16px;
-        border-radius: 8px;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+        background-color: #1e293b !important;
+        border: 1px solid #334155 !important;
+        border-left: 4px solid #38bdf8 !important;
+        padding: 12px 16px !important;
+        border-radius: 8px !important;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.25) !important;
     }
-    div[data-testid="stMetricValue"] { font-size: 1.5rem; font-weight: 700; color: #38bdf8; }
-    div[data-testid="stMetricLabel"] { font-size: 0.85rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+    div[data-testid="stMetricValue"],
+    div[data-testid="stMetricValue"] > div {
+        font-size: 1.5rem !important;
+        font-weight: 700 !important;
+        color: #38bdf8 !important;
+    }
+    div[data-testid="stMetricLabel"],
+    div[data-testid="stMetricLabel"] p,
+    div[data-testid="stMetricLabel"] label {
+        font-size: 0.85rem !important;
+        color: #cbd5e1 !important;
+        text-transform: uppercase !important;
+        letter-spacing: 0.04em !important;
+    }
     .stTabs [data-baseweb="tab-list"] { gap: 8px; }
     .stTabs [data-baseweb="tab"] {
         background-color: #1e293b;
@@ -71,7 +82,7 @@ st.info(
 )
 
 # =====================================================================
-# SIDEBAR: INDUSTRIAL PRESETS + MANUAL INPUTS
+# SIDEBAR: INDUSTRIAL PRESETS + INTERACTIVE SLIDERS
 # =====================================================================
 st.sidebar.header("0. Industrial Recipe Presets")
 selected_preset_name = st.sidebar.selectbox(
@@ -86,7 +97,7 @@ grade_list = list(AISI_TOLERANCE_BANDS.keys())
 default_grade_idx = grade_list.index(preset["grade"]) if is_preset else 0
 
 st.sidebar.header("1. Material & Chemistry")
-grade = st.sidebar.selectbox("Select Alloy Grade", grade_list, index=default_grade_idx, disabled=is_preset)
+grade = st.sidebar.selectbox("Select Alloy Grade", grade_list, index=default_grade_idx)
 chem_mode = st.sidebar.radio(
     "Chemistry Specification",
     ("Nominal", "Custom Composition"),
@@ -107,21 +118,21 @@ else:
     comp = default_comp.copy()
 
 st.sidebar.header("2. Geometry & Austenitizing")
-dia_mm = st.sidebar.slider("Bar Diameter (mm)", 10.0, 150.0, float(preset["dia_mm"]) if is_preset else 50.0, 5.0, disabled=is_preset)
-T_aust = st.sidebar.slider("Austenitizing Temp (°C)", 760.0, 950.0, float(preset["T_aust"]) if is_preset else 850.0, 5.0, disabled=is_preset)
-soak_min = st.sidebar.slider("Soak Time (minutes)", 10.0, 120.0, float(preset["soak_min"]) if is_preset else 30.0, 5.0, disabled=is_preset)
+dia_mm = st.sidebar.slider("Bar Diameter (mm)", 10.0, 150.0, float(preset["dia_mm"]) if is_preset else 50.0, 5.0)
+T_aust = st.sidebar.slider("Austenitizing Temp (°C)", 760.0, 950.0, float(preset["T_aust"]) if is_preset else 850.0, 5.0)
+soak_min = st.sidebar.slider("Soak Time (minutes)", 10.0, 120.0, float(preset["soak_min"]) if is_preset else 30.0, 5.0)
 
 st.sidebar.header("3. Quenching Parameters")
 media_list = ("oil", "polymer", "water")
 default_med_idx = media_list.index(preset["medium"]) if is_preset else 0
-medium = st.sidebar.selectbox("Quench Medium", media_list, index=default_med_idx, disabled=is_preset)
-agitation = st.sidebar.slider("Agitation Intensity", 0.5, 2.0, float(preset["agitation"]) if is_preset else 1.0, 0.1, disabled=is_preset)
-T_fluid = st.sidebar.slider("Bath Temperature (°C)", 20.0, 80.0, float(preset["T_fluid"]) if is_preset else 30.0, 5.0, disabled=is_preset)
+medium = st.sidebar.selectbox("Quench Medium", media_list, index=default_med_idx)
+agitation = st.sidebar.slider("Agitation Intensity", 0.5, 2.0, float(preset["agitation"]) if is_preset else 1.0, 0.1)
+T_fluid = st.sidebar.slider("Bath Temperature (°C)", 20.0, 80.0, float(preset["T_fluid"]) if is_preset else 30.0, 5.0)
 
 st.sidebar.header("4. Tempering Cycle")
-apply_temper = st.sidebar.checkbox("Enable Post-Quench Tempering", value=bool(preset["apply_temper"]) if is_preset else True, disabled=is_preset)
-T_temper = st.sidebar.slider("Tempering Temp (°C)", 150.0, 680.0, float(preset["T_temper"]) if is_preset else 520.0, 10.0, disabled=is_preset or (not apply_temper))
-t_temper = st.sidebar.slider("Tempering Time (hours)", 0.5, 8.0, float(preset["t_temper"]) if is_preset else 2.0, 0.5, disabled=is_preset or (not apply_temper))
+apply_temper = st.sidebar.checkbox("Enable Post-Quench Tempering", value=bool(preset["apply_temper"]) if is_preset else True)
+T_temper = st.sidebar.slider("Tempering Temp (°C)", 150.0, 680.0, float(preset["T_temper"]) if is_preset else 520.0, 10.0, disabled=not apply_temper)
+t_temper = st.sidebar.slider("Tempering Time (hours)", 0.5, 8.0, float(preset["t_temper"]) if is_preset else 2.0, 0.5, disabled=not apply_temper)
 
 # =====================================================================
 # ENVELOPE & AUSTENITIZATION GUARDS
@@ -143,7 +154,7 @@ if T_aust < min_aust_temp:
     st.stop()
 
 # =====================================================================
-# RUN COUPLED SIMULATION + MONTE CARLO UNCERTAINTY BAND
+# RUN COUPLED SIMULATION + FAST MONTE CARLO UNCERTAINTY BAND
 # =====================================================================
 radius_m = (dia_mm / 2.0) / 1000.0
 sim_time = recommended_sim_time(dia_mm, medium, agitation)
@@ -170,7 +181,7 @@ def run_full_analysis(grade_name, comp_items, chem_mode, dia_mm, T_aust, soak_mi
     unc_data = compute_uncertainty_band(
         grade_name, comp, chem_mode, radius_m=radius_m, medium=medium, T_aust_C=T_aust,
         soak_min=soak_min, agitation=agitation, T_fluid=T_fluid,
-        apply_temper=apply_temper, T_temper=T_temper, t_temper=t_temper, n_samples=36
+        apply_temper=apply_temper, T_temper=T_temper, t_temper=t_temper, n_samples=10
     )
     return d_gamma, astm_G, crit, DI_inch, DI_mm, t_arr, r_arr, T_hist, phases, hrc_aq, hrc_final, hjp, flag_data, jominy, unc_data
 
@@ -183,15 +194,20 @@ r_mm = r_arr * 1000.0
 if T_hist[-1, 0] > 200.0:
     st.warning(f"Core is still {T_hist[-1, 0]:.0f} °C at the end of the simulated window; increase simulation time for full transformation.")
 
+if float(hrc_final.min()) <= 20.5:
+    st.warning("ASTM E140 lower bound reached: one or more radial nodes hit the ≤ 20 HRC conversion floor (soft ferrite/pearlite below Rockwell C scale).")
+
 # =====================================================================
 # TOP KPI CARDS WITH p10-p90 UNCERTAINTY INTERVALS
 # =====================================================================
 col1, col2, col3, col4, col5 = st.columns(5)
 with col1:
-    st.metric("Surface Hardness", f"{hrc_final[-1]:.1f} HRC")
+    surf_disp = "≤ 20.0 HRC" if hrc_final[-1] <= 20.05 else f"{hrc_final[-1]:.1f} HRC"
+    st.metric("Surface Hardness", surf_disp)
     st.caption(f"p10–p90: {unc_data['fin_p10'][-1]:.1f}–{unc_data['fin_p90'][-1]:.1f} HRC | AQ: {hrc_aq[-1]:.1f}")
 with col2:
-    st.metric("Core Hardness", f"{hrc_final[0]:.1f} HRC")
+    core_disp = "≤ 20.0 HRC" if hrc_final[0] <= 20.05 else f"{hrc_final[0]:.1f} HRC"
+    st.metric("Core Hardness", core_disp)
     st.caption(f"p10–p90: {unc_data['fin_p10'][0]:.1f}–{unc_data['fin_p90'][0]:.1f} HRC | AQ: {hrc_aq[0]:.1f}")
 with col3:
     st.metric("Ideal Diameter (DI)", f"{DI_inch:.2f} in")
@@ -446,9 +462,9 @@ with tab4:
     st.markdown(
         r"""
 * **Coupled 1D radial solver.** Crank-Nicolson finite differences with temperature-dependent $k(T)$, $c_p(T)$, and step-coupled transformation latent heat feedback.
-* **Uncertainty quantification.** Monte Carlo ensemble ($n = 36$) propagating AISI chemistry specification bands and $\pm 25\%$ quenchant heat-transfer coefficient $h(T)$ variation into $p_{10}\text{–}p_{90}$ hardness bounds.
+* **Uncertainty quantification.** Monte Carlo ensemble ($n = 10$) propagating AISI chemistry specification bands and $\pm 25\%$ quenchant heat-transfer coefficient $h(T)$ variation into $p_{10}\text{–}p_{90}$ hardness bounds.
 * **Kinetics.** Ferrite/pearlite and bainite use JMAK + Scheil additivity; martensite uses Koistinen-Marburger kinetics.
 * **Jominy / DI.** DI follows ASTM A255 multiplying factors with a carbon base-diameter curve peaking near 0.80 wt% C.
-* **Known limits.** Plain-carbon and low-alloy steels only (calibrated around 1045, 4140, 4340). No carburizing, no residual stress/distortion FEM. Not validated for CQI-9 or AMS 2759.
+* **Known limits.** Plain-carbon and low-alloy steels only (fitted to 1045, 4140, 4340; Jominy RMSE 3.9 HRC, max error 10.4 HRC). No carburizing, no residual stress/distortion FEM. Not validated for CQI-9 or AMS 2759.
         """
     )
